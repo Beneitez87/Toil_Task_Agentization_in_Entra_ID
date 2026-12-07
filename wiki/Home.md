@@ -1,0 +1,148 @@
+# Iniciativas para eliminar el toil en Entra ID
+
+Última actualización: 7 de diciembre de 2026
+
+## Resumen ejecutivo
+
+Proponemos un catálogo de cuarenta iniciativas, agrupadas en ocho categorías, que eliminan trabajo manual y repetitivo (toil) en Entra ID y en AD, para elegir las que mejor encajen con las prioridades y licencias de la organización. Recomendamos empezar por la más barata y de valor más visible: avisar a cada owner antes de que caduque el secreto o certificado de su aplicación. Todas reutilizan la misma base técnica (Azure Automation, identidad administrada y Microsoft Graph), de modo que la primera paga la plataforma de las siguientes.
+
+Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor duradero: revisar listas, perseguir a responsables, copiar datos de un portal a un correo. Entra ID es el mejor punto de partida porque todo se expone por una sola API (Graph), mientras que en AD on-premises cada tarea exige servidores, módulos y credenciales locales.
+
+| Iniciativa | Categoría | Automatización | Agentización | Licencia mínima | Esfuerzo | Valor |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1. Caducidad de secretos y certificados | A. Aplicaciones | Alta | Baja | Free | Bajo | Alto |
+| 5. Permisos excesivos y apps sin uso | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
+| 11. Solicitudes de consentimiento | A. Aplicaciones | Media | Alta | Free | Bajo | Medio |
+| 12. Higiene de configuración de apps | A. Aplicaciones | Alta | Media | Free | Bajo | Medio |
+| 13. Credenciales añadidas a apps | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
+| 2. Cuentas inactivas e invitados | B. Ciclo de vida | Alta | Media | P1 | Medio | Alto |
+| 6. Bajas de empleados | B. Ciclo de vida | Muy alta | Baja | Free | Medio a alto | Muy alto |
+| 14. Altas de empleados | B. Ciclo de vida | Muy alta | Baja | P1 | Medio a alto | Alto |
+| 15. Cambios de puesto | B. Ciclo de vida | Media | Alta | P1 | Medio | Alto |
+| 16. Calidad de datos del directorio | B. Ciclo de vida | Media | Alta | Free | Bajo | Medio |
+| 17. Invitados con patrocinador | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
+| 18. Acceso entre organizaciones | C. Grupos y externos | Media | Media | Free | Bajo | Medio |
+| 19. Grupos y Teams sin owner | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 20. Errores en grupos dinámicos | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 21. Nomenclatura y clasificación | C. Grupos y externos | Media | Alta | P1 | Medio | Bajo a medio |
+| 3. Roles privilegiados y grupos | D. Privilegios | Media | Media | P2 | Medio | Alto |
+| 22. Cuentas de emergencia | D. Privilegios | Muy alta | Baja | P1 | Bajo | Alto |
+| 23. Activaciones de PIM | D. Privilegios | Media | Alta | P2 | Bajo | Medio |
+| 24. Roles personalizados y unidades administrativas | D. Privilegios | Media | Media | P1 | Bajo | Medio |
+| 25. Cuentas de administración dedicadas | D. Privilegios | Media | Media | P1 | Medio | Alto |
+| 4. Acceso condicional | E. Autenticación | Media | Alta | P1 + Security Copilot | Bajo a medio | Medio a alto |
+| 26. Campaña de registro de MFA | E. Autenticación | Alta | Media | P1 | Bajo | Alto |
+| 27. Migración a passkeys | E. Autenticación | Media | Media | Free | Medio | Muy alto |
+| 28. Ubicaciones con nombre | E. Autenticación | Media | Media | P1 | Bajo | Medio |
+| 29. Restablecimiento verificado de MFA | E. Autenticación | Alta | Alta | Free | Medio | Alto |
+| 10. Usuarios de riesgo | F. Protección | Media | Alta | P2 | Medio | Alto |
+| 30. Password spray | F. Protección | Alta | Media | P1 | Medio | Alto |
+| 31. Consentimientos OAuth sospechosos | F. Protección | Alta | Alta | Free | Medio | Alto |
+| 32. Recomendaciones y Secure Score | F. Protección | Alta | Media | Free | Bajo | Medio |
+| 33. Dispositivos obsoletos o sospechosos | F. Protección | Alta | Media | Free | Bajo | Medio |
+| 8. Licencias | G. Gobierno | Alta | Media | P1 | Bajo | Alto |
+| 9. Solicitudes de acceso | G. Gobierno | Media | Alta | ID Governance + Copilot Studio | Alto | Alto |
+| 34. Revisiones de acceso | G. Gobierno | Alta | Media | P2 o ID Governance | Bajo | Medio |
+| 35. Control de deriva de configuración | G. Gobierno | Alta | Media | Free | Medio | Alto |
+| 36. Informes de cumplimiento | G. Gobierno | Alta | Alta | Según indicadores | Medio | Alto |
+| 7. Salud de la sincronización | H. AD e híbrido | Alta | Media | Free | Bajo | Medio |
+| 37. Bloqueos de cuenta en AD | H. AD e híbrido | Alta | Alta | Sin licencia de Entra | Medio | Alto |
+| 38. Equipos y cuentas obsoletos en AD | H. AD e híbrido | Muy alta | Baja | Sin licencia de Entra | Bajo | Medio |
+| 39. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Medio | Muy alto |
+| 40. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Sin licencia de Entra | Medio | Muy alto |
+
+La explicación detallada de cada iniciativa (qué hace, para qué sirve y cómo se podría agentizar) está en la tabla con la que empieza cada categoría, y después cada iniciativa tiene su ficha completa con problema, solución, permisos, licencias, riesgos y valor. «Free» significa que basta con la edición gratuita de Entra ID.
+
+Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 2, la 6 y la 8. Para una primera selección de diez, añadiríamos la 13, la 22, la 26, la 27, la 37 y la 39, que cubren los riesgos más graves con un esfuerzo contenido.
+
+## Marco común
+
+Todas las iniciativas comparten arquitectura, modelo de permisos y una misma escala para medir cuánto decide la máquina y cuánto decide una persona.
+
+### Automatización frente a agentización
+
+Automatizar es ejecutar reglas fijas escritas de antemano: "si caduca en menos de 30 días, envía un correo". Agentizar es dar a un modelo de IA un objetivo, unas herramientas y unos límites, y dejar que razone qué hacer en cada caso: "averigua quién es el responsable real de esta app aunque el owner ya no exista, y redacta un aviso que entienda". Usamos cuatro niveles:
+
+1. **Informar**: un script genera un informe y alguien lo lee.
+2. **Avisar**: el script notifica directamente al responsable y escala si no hay respuesta.
+3. **Proponer**: un agente analiza el caso, explica el riesgo y propone una acción que una persona aprueba.
+4. **Actuar**: el agente o el script ejecuta la acción sin aprobación, solo en casos acotados y reversibles.
+
+El criterio es sencillo: lo determinista se automatiza; lo que exige interpretar contexto (quién es el dueño real, si un cambio es legítimo) se agentiza, y siempre con una persona aprobando antes de que nada se modifique en producción.
+
+### Arquitectura base
+
+- **Azure Automation** ejecuta los runbooks de PowerShell con el módulo Microsoft.Graph, con calendario diario o semanal.
+- **Identidad administrada** (managed identity) del Automation Account: no hay secretos que guardar ni rotar, lo cual sería una ironía notable en la iniciativa 1.
+- **Microsoft Graph** con permisos de aplicación de solo lectura siempre que sea posible.
+- **Correo** mediante `Mail.Send` acotado a un único buzón remitente con [RBAC for Applications de Exchange Online](https://learn.microsoft.com/Exchange/permissions-exo/application-rbac), que sustituye a las antiguas Application Access Policies.
+- **Hybrid Runbook Worker** en un servidor unido al dominio cuando haya que actuar sobre AD on-premises.
+- **Capa de agente** (fase posterior): Logic Apps o Copilot Studio con un modelo de IA, o los agentes de Microsoft Entra en Security Copilot.
+
+### Principios de seguridad
+
+- Mínimo privilegio: cada runbook tiene solo los permisos que usa, y los de escritura van en una identidad separada.
+- Ningún agente modifica producción sin aprobación humana registrada.
+- Todo envío y toda acción quedan en un registro (Log Analytics) para auditoría.
+- En el entorno híbrido, la fuente de autoridad de los usuarios sincronizados es AD: deshabilitar o cambiar un atributo se hace en AD y Entra Connect lo replica. Desde Graph solo se pueden modificar los objetos nacidos en la nube.
+
+## Hoja de ruta y próximos pasos
+
+Las iniciativas que se aprueben se agrupan en cuatro fases de unos seis meses en total, por categorías, y cada fase solo empieza cuando la anterior supera su puerta de control. Si se escoge solo una parte, se mantiene el mismo orden.
+
+```mermaid
+flowchart LR
+  F1["Fase 1: piloto<br/>Semanas 1 a 6<br/>Iniciativa 1 + plataforma base"] -->|"Puerta 1: cero caídas por caducidad"| F2["Fase 2: usuarios<br/>Meses 2 y 3<br/>Categorías B y H"]
+  F2 -->|"Puerta 2: exclusiones validadas"| F3["Fase 3: higiene<br/>Meses 3 y 4<br/>Categorías A, C, D y E"]
+  F3 -->|"Puerta 3: línea base de roles aprobada"| F4["Fase 4: agentes<br/>Meses 5 y 6<br/>Categorías F y G"]
+```
+
+Las fechas son orientativas y dependen de la disponibilidad del equipo; la secuencia, en cambio, es deliberada: primero lo que solo lee, después lo que modifica, y al final lo que razona.
+
+### Licencias consolidadas
+
+| Licencia o recurso | Iniciativas que lo necesitan | Comentario |
+| --- | --- | --- |
+| Entra ID Free | 1, 6, 7, 11, 12, 16, 17, 18, 27, 29, 31, 32, 33, 35 | Suficiente para el piloto y para buena parte del catálogo |
+| Entra ID P1 | 2, 4, 5, 8, 13, 14, 15, 19, 20, 21, 22, 24, 25, 26, 28, 30 | Actividad de inicio de sesión, acceso condicional, grupos dinámicos y exportación de registros; probablemente ya disponible |
+| Entra ID P2 | 3, 10, 23, 34 (y 25 si se usa PIM) | PIM, ID Protection y revisiones de acceso |
+| Microsoft Entra ID Governance | 9, 34 (y 2, 6, 14, 15, 17 si se usan Lifecycle Workflows o revisiones avanzadas) | Paquetes de acceso, flujos de ciclo de vida y gobierno avanzado |
+| Suscripción de Azure | Todas | Automation Account, Hybrid Runbook Worker, Log Analytics y, en su caso, Logic Apps |
+| Log Analytics o Microsoft Sentinel | 13, 22, 30, 31, 37, 39, 40 | Alertas casi en tiempo real; coste por volumen ingerido |
+| Security Copilot (SCU) | 4 (y 10 si se usa el agente de Microsoft) | Incluido parcialmente con Microsoft 365 E5 |
+| Copilot Studio | 9 y cualquier agente conversacional (26, 27, 29, 37) | Plataforma de agentes en Teams |
+| Otros | 29 (Verified ID), 37 y 39 (Defender for Identity, opcional), 21 (Purview) | Según el licenciamiento existente |
+
+### Riesgos transversales
+
+- **Una identidad de automatización con demasiado poder** es un objetivo muy atractivo. Se mitiga con una identidad por función, solo lectura por defecto y revisión trimestral de sus permisos.
+- **Dependencia de una persona**: si solo una persona entiende los runbooks, el toil se convierte en riesgo operativo. Se mitiga con el código en un repositorio y documentación de cada runbook.
+- **Agentes que alucinan**: un agente puede proponer algo plausible y erróneo. Se mitiga con aprobación humana y registro de cada propuesta.
+
+### Próximos pasos
+
+- [ ] Aprobar la iniciativa 1 como piloto.
+- [ ] Confirmar las licencias de Entra ID y Microsoft 365 disponibles en el tenant.
+- [ ] Disponer de una suscripción de Azure y un tenant o entorno de pruebas.
+- [ ] Designar el buzón remitente de los avisos.
+- [ ] Escoger las iniciativas que entran en el plan y acordar sus umbrales (días de aviso antes de caducar, días de inactividad).
+
+
+## Catálogo por categorías
+
+- [A. Aplicaciones e identidades de carga de trabajo](A-Aplicaciones)
+- [B. Ciclo de vida de los usuarios](B-Ciclo-de-vida)
+- [C. Grupos y colaboración externa](C-Grupos-y-externos)
+- [D. Privilegios y roles](D-Privilegios)
+- [E. Autenticación y acceso condicional](E-Autenticacion)
+- [F. Protección y respuesta](F-Proteccion)
+- [G. Gobierno y operaciones](G-Gobierno)
+- [H. AD on-premises e híbrido](H-AD-e-hibrido)
+
+## Fuentes
+
+- [Role Based Access Control for Applications in Exchange Online](https://learn.microsoft.com/Exchange/permissions-exo/application-rbac)
+- [Manage inactive users using Lifecycle Workflows](https://learn.microsoft.com/en-us/entra/id-governance/lifecycle-workflow-inactive-users)
+- [Conditional Access Optimization Agent](https://learn.microsoft.com/entra/identity/conditional-access/agent-optimization)
+- [Security Copilot inclusion in Microsoft 365 E5](https://learn.microsoft.com/en-us/copilot/security/security-copilot-inclusion)
+- [What's new in Microsoft Entra, Ignite 2025](https://learn.microsoft.com/en-us/entra/fundamentals/whats-new-ignite-2025)
