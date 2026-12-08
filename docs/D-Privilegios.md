@@ -16,16 +16,43 @@ El agente convierte un listado de desviaciones en un plan de acción comprensibl
 
 ### D1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): RoleManagement.Read.Directory, User.Read.All y GroupMember.Read.All.
-2. Activas: Get-MgRoleManagementDirectoryRoleAssignmentScheduleInstance -All. Elegibles: Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All.
-3. Detectar asignaciones permanentes activas en roles críticos (Global Administrator, Privileged Role Administrator, etc.), cuentas sincronizadas con roles, service principals con roles y miembros de grupos asignables a roles.
-4. Guardar la foto en Table y comparar cada semana: altas, bajas y cambios de tipo.
-5. Convertir permanentes en elegibles con New-MgRoleManagementDirectoryRoleEligibilityScheduleRequest, con aprobación del equipo.
-6. Complementar con revisiones de acceso de PIM trimestrales.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `RoleManagement.Read.Directory`, `User.Read.All`, `GroupMember.Read.All` y `Application.Read.All`.
+2. Definir con seguridad la lista de roles críticos (Global Administrator, Privileged Role Administrator, Privileged Authentication Administrator, Security Administrator, Exchange Administrator, SharePoint Administrator, Application Administrator, Cloud Application Administrator, Conditional Access Administrator, Hybrid Identity Administrator, User Administrator, Authentication Administrator, Intune Administrator).
+3. Definir las excepciones legítimas (cuentas de emergencia, cuentas de servicio documentadas) en una tabla.
+4. Configurar en PIM la configuración de cada rol crítico: duración máxima de activación, MFA o fuerza de autenticación al activar, justificación obligatoria y aprobación para Global Administrator y Privileged Role Administrator.
+
+**Fase 2. Runbook de inventario**
+
+1. Crear el runbook `Get-InventarioRoles` y conectar con `Connect-MgGraph -Identity`.
+2. Leer las definiciones de rol con `Get-MgRoleManagementDirectoryRoleDefinition -All` para traducir ids a nombres.
+3. Leer las asignaciones activas: `Get-MgRoleManagementDirectoryRoleAssignmentScheduleInstance -All -ExpandProperty principal`; distinguir permanentes (`endDateTime` vacío y `assignmentType` Assigned) de activaciones temporales.
+4. Leer las elegibilidades: `Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All -ExpandProperty principal`.
+5. Para cada principal que sea grupo, expandir los miembros con `Get-MgGroupTransitiveMember`.
+6. Para cada usuario, leer `onPremisesSyncEnabled`, `accountEnabled` y `signInActivity`.
+7. Hallazgos: permanentes activos en roles críticos fuera de excepciones; cuentas sincronizadas con roles críticos; cuentas deshabilitadas o inactivas con roles; service principals con roles críticos; asignaciones con ámbito de directorio cuando bastaría una unidad administrativa.
+8. Guardar la foto en la tabla `FotoRoles` y compararla con la de la semana anterior: altas, bajas y cambios de permanente a elegible o al revés.
+9. Enviar el informe al equipo de identidad.
+
+**Fase 3. Corrección (manual con apoyo)**
+
+1. Para cada permanente injustificado, preparar el comando que lo convierte en elegible: `New-MgRoleManagementDirectoryRoleEligibilityScheduleRequest -Action adminAssign` con duración de 1 año y, tras confirmar que funciona, `New-MgRoleManagementDirectoryRoleAssignmentScheduleRequest -Action adminRemove` para retirar la activa.
+2. Ejecutarlo con una identidad aparte que tenga `RoleManagement.ReadWrite.Directory`, solo tras aprobación.
+
+**Fase 4. Revisiones y producción**
+
+1. Crear revisiones de acceso de PIM trimestrales para los roles críticos (Identity Governance, Access reviews, ámbito roles de Entra), con los propios usuarios o sus responsables como revisores.
+2. Programar el inventario cada lunes.
+3. Crear una alerta sobre AuditLogs para cualquier asignación permanente nueva a un rol crítico.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI las actividades administrativas recientes de cada persona (AuditLogs filtrado por `InitiatedBy`) y sus roles, para que proponga el rol mínimo que necesita (por ejemplo, User Administrator en lugar de Global Administrator).
 
 ### D1.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: RoleManagement.Read.Directory, User.Read.All, GroupMember.Read.All; RoleManagement.ReadWrite.Directory solo para la conversión.
 - Storage Account (Table) para la línea base.
 - Licencia: P2 (PIM).
@@ -83,17 +110,47 @@ Cualquier uso de una cuenta de emergencia debe ser excepcional, así que el agen
 
 ### D2.3 Pasos para hacerlo realidad
 
-1. Enviar SignInLogs y AuditLogs a Log Analytics.
-2. Regla de alerta de Azure Monitor (cada 5 minutos) sobre SigninLogs filtrando por el UPN de las cuentas de emergencia; grupo de acciones con SMS, llamada y correo.
-3. Segunda alerta sobre AuditLogs para cualquier cambio en esas cuentas (contraseña, métodos, roles).
-4. Runbook mensual (Automation Account (PowerShell 7.4) con identidad administrada de sistema): comprobar que existen y están habilitadas, que tienen Global Administrator permanente, que están excluidas de todas las directivas de acceso condicional (Get-MgIdentityConditionalAccessPolicy, conditions.users.excludeUsers o excludeGroups) y que tienen FIDO2 (Get-MgUserAuthenticationFido2Method).
-5. Recordatorio trimestral para la prueba de inicio de sesión controlada.
+**Fase 1. Preparación de las cuentas**
+
+1. Verificar que existen dos cuentas de emergencia solo de nube, con el dominio `onmicrosoft.com`, sin licencia, sin buzón y sin vínculo con personas.
+2. Asignarles Global Administrator de forma permanente activa (no elegible).
+3. Registrar en cada una al menos una llave FIDO2 física y guardar las llaves en dos lugares físicos separados, con procedimiento de custodia.
+4. Excluirlas de todas las directivas de acceso condicional mediante un grupo `EXC-BreakGlass` asignable a roles y protegido.
+5. Documentar el procedimiento de uso: quién puede usarlas, en qué situaciones y a quién avisar.
+
+**Fase 2. Alerta de uso en tiempo real**
+
+1. Completar la plataforma base con la configuración de diagnóstico que envía SignInLogs y AuditLogs a Log Analytics.
+2. Crear un grupo de acciones `ag-breakglass` con SMS, llamada de voz y correo a varias personas del equipo de seguridad.
+3. Crear una regla de alerta de consulta programada cada 5 minutos: tabla `SigninLogs` (y `AADNonInteractiveUserSignInLogs`), filtro por el `UserId` de las dos cuentas, umbral mayor que 0, gravedad 0.
+4. Crear una segunda regla sobre `AuditLogs` con `TargetResources` que contenga cualquiera de las dos cuentas (cambio de contraseña, métodos, roles, exclusiones).
+5. Probar las dos alertas con un inicio de sesión controlado y comprobar que llegan SMS y llamada.
+
+**Fase 3. Verificación mensual automatizada**
+
+1. Conceder a la identidad administrada `Policy.Read.All`, `UserAuthenticationMethod.Read.All` y `RoleManagement.Read.Directory`.
+2. Crear el runbook `Test-CuentasEmergencia`.
+3. Comprobar que cada cuenta existe y está habilitada (`Get-MgUser -UserId <id> -Property accountEnabled`).
+4. Comprobar que tiene Global Administrator activo permanente (`Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '<id>'"`).
+5. Recorrer `Get-MgIdentityConditionalAccessPolicy -All` y verificar que el grupo de exclusión figura en `conditions.users.excludeGroups` de todas las directivas habilitadas.
+6. Comprobar que tiene métodos FIDO2 con `Get-MgUserAuthenticationFido2Method`.
+7. Enviar el resultado al equipo de seguridad y alertar si algo falla.
+8. Programarlo el día 1 de cada mes.
+
+**Fase 4. Prueba periódica**
+
+1. Crear un recordatorio trimestral para hacer un inicio de sesión controlado con cada cuenta, verificar que funciona y que la alerta llega.
+2. Registrar la prueba en el procedimiento.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Cuando salta la alerta de uso, una Logic App reúne la información del inicio de sesión (IP, ubicación, aplicación) y las acciones hechas después con esa cuenta, y Azure OpenAI redacta el resumen para el equipo de seguridad.
 
 ### D2.4 Qué se necesita
 
 - Log Analytics workspace con la configuración de diagnóstico de Entra enviando AuditLogs y SignInLogs (exige P1; coste por GB ingerido).
 - Grupo de acciones de Azure Monitor (SMS y llamada).
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema con Graph Policy.Read.All, UserAuthenticationMethod.Read.All y RoleManagement.Read.Directory.
+- Automation Account con identidad administrada y Graph Policy.Read.All, UserAuthenticationMethod.Read.All y RoleManagement.Read.Directory.
 - Llaves FIDO2 físicas guardadas en lugares separados.
 - Licencia: P1.
 
@@ -149,12 +206,36 @@ El agente lee cada justificación y la contrasta con lo que la persona hizo real
 
 ### D3.3 Pasos para hacerlo realidad
 
-1. Enviar AuditLogs a Log Analytics.
-2. KQL sobre AuditLogs, categoría RoleManagement, OperationName "Add member to role completed (PIM activation)", extrayendo usuario, rol, hora y justificación.
-3. Regla de alerta programada; una Logic App valida el número de ticket de la justificación contra la API de la herramienta ITSM.
-4. Alertar si no hay ticket válido, la activación es fuera de horario o se repite muchas veces.
-5. En PIM, exigir justificación e información de ticket y, para roles críticos, aprobación (Update-MgPolicyRoleManagementPolicyRule).
-6. Capa de agente: compara la justificación con lo que la persona hizo durante la activación y redacta el resumen.
+**Fase 1. Configuración de PIM**
+
+1. En Entra, Identity Governance, Privileged Identity Management, Microsoft Entra roles, Settings: para cada rol crítico, exigir justificación, exigir información de ticket, limitar la duración (por ejemplo, 4 horas) y exigir fuerza de autenticación resistente a phishing al activar.
+2. Para Global Administrator y Privileged Role Administrator, exigir además aprobación de un grupo de aprobadores.
+3. Por código: `Get-MgPolicyRoleManagementPolicyAssignment -Filter "scopeId eq '/' and scopeType eq 'DirectoryRole' and roleDefinitionId eq '<id>'"` para obtener la política del rol y `Update-MgPolicyRoleManagementPolicyRule` para cambiar las reglas `Enablement_EndUser_Assignment` (Justification, Ticketing, MultiFactorAuthentication) y `Expiration_EndUser_Assignment`.
+4. Acordar con el equipo de servicio el formato de número de ticket (por ejemplo, `CHG` + 7 dígitos) y obtener acceso de lectura a la API de la herramienta ITSM.
+
+**Fase 2. Detección**
+
+1. Completar la plataforma base con AuditLogs en Log Analytics.
+2. Consulta: tabla `AuditLogs`, `Category` igual a `RoleManagement`, `OperationName` igual a «Add member to role completed (PIM activation)»; extraer usuario (`InitiatedBy`), rol (`TargetResources`), hora, justificación (`ResultReason` o `AdditionalDetails`) y número de ticket.
+3. Crear una regla de alerta programada cada 15 minutos que llame a una Logic App por cada activación.
+
+**Fase 3. Validación en la Logic App**
+
+1. Comprobar el formato del número de ticket con una expresión regular.
+2. Consultar la API de ITSM: el ticket existe, está abierto, está asignado a esa persona o a su equipo y la fecha encaja.
+3. Comprobar el horario: activaciones fuera del horario laboral o en festivo.
+4. Comprobar la frecuencia: más de N activaciones del mismo rol en una semana sugiere que necesita un rol permanente menor.
+5. Si todo encaja, registrar la activación como válida en una tabla; si no, publicar una tarjeta en el canal de seguridad con el motivo.
+
+**Fase 4. Informe y producción**
+
+1. Informe semanal: activaciones por persona y rol, porcentaje con ticket válido y activaciones fuera de horario.
+2. Probar activando un rol con un ticket falso y con uno válido.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Al terminar la activación, leer en AuditLogs lo que hizo la persona durante esa ventana y pasarlo a Azure OpenAI junto con la justificación y el ticket.
+2. Pedirle que valore si lo hecho encaja con lo declarado y que redacte el resumen para el responsable.
 
 ### D3.4 Qué se necesita
 
@@ -214,17 +295,42 @@ El agente analiza los permisos de cada rol personalizado y los explica en lengua
 
 ### D4.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): RoleManagement.Read.Directory y AdministrativeUnit.Read.All.
-2. Get-MgRoleManagementDirectoryRoleDefinition -Filter "isBuiltIn eq false" y revisar rolePermissions.allowedResourceActions, marcando acciones sensibles (por ejemplo, microsoft.directory/applications/credentials/update).
-3. Roles sin asignaciones: comparar con Get-MgRoleManagementDirectoryRoleAssignment.
-4. Unidades administrativas: Get-MgDirectoryAdministrativeUnit, sus miembros y Get-MgDirectoryAdministrativeUnitScopedRoleMember; revisar reglas dinámicas y unidades de gestión restringida.
-5. Exportar definiciones a JSON y guardarlas en Git como código para detectar cambios.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `RoleManagement.Read.Directory` y `AdministrativeUnit.Read.All`.
+2. Crear un repositorio Git (GitHub o Azure DevOps) para guardar las definiciones como código, y un token o identidad con permiso de escritura guardado en Key Vault.
+3. Redactar la lista de acciones sensibles a vigilar en roles personalizados (por ejemplo, `microsoft.directory/applications/credentials/update`, `microsoft.directory/servicePrincipals/appRoleAssignedTo/update`, `microsoft.directory/users/password/update`, `microsoft.directory/users/authenticationMethods/*`).
+
+**Fase 2. Roles personalizados**
+
+1. Crear el runbook `Get-InventarioRolesUA` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los roles personalizados: `Get-MgRoleManagementDirectoryRoleDefinition -Filter "isBuiltIn eq false" -All`.
+3. Para cada uno, listar `rolePermissions.allowedResourceActions` y marcar las acciones sensibles.
+4. Leer sus asignaciones: `Get-MgRoleManagementDirectoryRoleAssignment -Filter "roleDefinitionId eq '<id>'" -All` (y las elegibilidades de PIM).
+5. Marcar los roles sin asignaciones y los que se asignan con ámbito de todo el directorio teniendo permisos sensibles.
+
+**Fase 3. Unidades administrativas**
+
+1. Leer las unidades: `Get-MgDirectoryAdministrativeUnit -All -Property id,displayName,membershipType,membershipRule,isMemberManagementRestricted`.
+2. Para cada una, contar miembros con `Get-MgDirectoryAdministrativeUnitMember -All` y leer los administradores con `Get-MgDirectoryAdministrativeUnitScopedRoleMember`.
+3. Marcar unidades vacías, unidades sin administradores, reglas dinámicas que devuelven cero miembros y unidades de gestión restringida sin justificar.
+
+**Fase 4. Definición como código**
+
+1. Exportar cada rol personalizado y cada unidad a un JSON normalizado (ordenando las acciones) con `ConvertTo-Json -Depth 10`.
+2. Hacer commit en el repositorio solo si cambia algo; así el historial de Git muestra quién cambió qué y cuándo (cruzar con AuditLogs).
+3. Enviar al equipo de identidad el informe y el enlace al diff.
+4. Programar el runbook cada día.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI cada rol personalizado para que lo describa en lenguaje llano, señale las acciones más peligrosas y proponga un rol integrado equivalente si existe.
 
 ### D4.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: RoleManagement.Read.Directory, AdministrativeUnit.Read.All.
-- Repositorio Git (GitHub o Azure DevOps) para la definición como código.
+- Repositorio Git (GitHub o Azure DevOps) para la definición como código, y Key Vault para su credencial.
 - Licencia: P1 (roles personalizados y unidades administrativas).
 
 ### D4.5 Problema
@@ -279,18 +385,46 @@ El agente prepara, para cada administrador, un plan de migración personalizado:
 
 ### D5.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): RoleManagement.Read.Directory, User.Read.All, UserAuthenticationMethod.Read.All, AuditLog.Read.All y Policy.Read.All.
-2. Obtener los principales con roles privilegiados (activos y elegibles).
-3. Comprobar en cada uno: que no tiene licencias de productividad ni buzón (assignedLicenses), que sigue la convención de nombres (adm-), que es solo de nube (onPremisesSyncEnabled distinto de true) y que tiene método resistente a phishing (Get-MgReportAuthenticationMethodUserRegistrationDetail).
-4. Verificar que existe una directiva de acceso condicional con fuerza de autenticación resistente a phishing para los roles de administrador.
-5. Informe con incumplimientos y plantilla para crear la cuenta dedicada.
+**Fase 1. Estándar**
+
+1. Definir el estándar de cuenta de administración: solo de nube, prefijo `adm-`, sin licencias de productividad ni buzón, método resistente a phishing (FIDO2 o Windows Hello for Business), acceso solo desde dispositivos de administración y roles solo elegibles en PIM.
+2. Crear una directiva de acceso condicional dirigida a los roles de administrador: fuerza de autenticación «Phishing-resistant MFA», dispositivo conforme y frecuencia de inicio de sesión corta.
+3. Crear el grupo `ADM-Cuentas` con todas las cuentas de administración para usarlo en directivas.
+
+**Fase 2. Runbook de verificación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `RoleManagement.Read.Directory`, `User.Read.All`, `UserAuthenticationMethod.Read.All`, `AuditLog.Read.All` y `Policy.Read.All`.
+2. Crear el runbook `Test-CuentasAdministracion` y obtener todos los principales con roles privilegiados, activos y elegibles (como en D1).
+3. Para cada usuario, leer `userPrincipalName`, `onPremisesSyncEnabled`, `assignedLicenses` y `mail`.
+4. Regla 1: sincronizado desde AD (una cuenta de AD comprometida daría control de la nube).
+5. Regla 2: con licencias de productividad o buzón (cuenta de uso diario con privilegios).
+6. Regla 3: sin el prefijo acordado.
+7. Regla 4: sin método resistente a phishing, según `Get-MgReportAuthenticationMethodUserRegistrationDetail -Filter "id eq '<id>'"` (`methodsRegistered`).
+8. Regla 5: no pertenece a `ADM-Cuentas`.
+9. Verificar que la directiva de acceso condicional existe, está habilitada e incluye todos los roles críticos.
+10. Para cada persona con la cuenta mal, buscar su cuenta de uso diario (mismo `employeeId` o nombre) para el informe.
+
+**Fase 3. Corrección**
+
+1. Crear la cuenta dedicada con una plantilla (`New-MgUser` con prefijo, sin licencia, en `ADM-Cuentas`).
+2. Entregarle un Temporary Access Pass para que registre su llave FIDO2.
+3. Hacerla elegible en los mismos roles y retirar los roles de la cuenta diaria tras una semana de convivencia.
+
+**Fase 4. Producción**
+
+1. Programar la verificación cada semana y enviar el informe al responsable de seguridad.
+2. Medir el porcentaje de roles privilegiados que cumplen el estándar.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Un agente guía al administrador durante la migración: le explica los pasos, comprueba que ha registrado la llave y le avisa cuando ya puede activar roles con la cuenta nueva.
 
 ### D5.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: RoleManagement.Read.Directory, User.Read.All, UserAuthenticationMethod.Read.All, AuditLog.Read.All, Policy.Read.All.
 - Llaves FIDO2 o Windows Hello for Business para los administradores.
-- Licencia: P1.
+- Licencia: P1 (P2 si se usa PIM).
 
 ### D5.5 Problema
 

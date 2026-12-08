@@ -16,18 +16,49 @@ El agente aporta contexto a cada confirmación para que el patrocinador no aprue
 
 ### C1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): User.ReadWrite.All y AuditLog.Read.All.
-2. Get-MgUser -Filter "userType eq 'Guest'" -All -ExpandProperty sponsors.
-3. Invitados sin patrocinador: buscar en AuditLogs la operación de invitación (Invite external user) para conocer al invitador y asignarlo con POST /users/{id}/sponsors/$ref.
-4. Patrocinador dado de baja: reasignar a su responsable (Get-MgUserManager).
-5. Cada trimestre, tarjeta adaptativa al patrocinador para confirmar o retirar; si no responde en 15 días, deshabilitar el invitado.
-6. Alternativa nativa: paquetes de acceso para externos con caducidad (ID Governance).
+**Fase 1. Preparación**
+
+1. Definir la política con seguridad y compras: todo invitado tiene al menos un patrocinador interno activo; la confirmación es trimestral; sin respuesta en 15 días se deshabilita.
+2. Completar la plataforma base y conceder a la identidad administrada `User.ReadWrite.All` (necesario para escribir patrocinadores) y `AuditLog.Read.All`.
+3. Configurar en Entra, External Identities, External collaboration settings, quién puede invitar (por ejemplo, solo usuarios con el rol Guest Inviter o miembros) y restringir los dominios permitidos si procede.
+4. Crear un flujo de Teams Workflows o una Logic App que envíe tarjetas adaptativas con botones «Mantener» y «Retirar» y devuelva la respuesta a un webhook del runbook.
+5. Crear la tabla `PatrocinioInvitados` en la Storage Account.
+
+**Fase 2. Asignación inicial de patrocinadores**
+
+1. Crear el runbook `Set-PatrocinadoresInvitados` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los invitados: `Get-MgUser -Filter "userType eq 'Guest'" -All -Property id,displayName,mail,createdDateTime,accountEnabled -ExpandProperty sponsors`.
+3. Para los que no tienen patrocinador, buscar quién los invitó: `Get-MgAuditLogDirectoryAudit -Filter "activityDisplayName eq 'Invite external user' and targetResources/any(t:t/id eq '<id>')"` (los registros de auditoría solo guardan 30 días; para invitados antiguos, usar el owner del grupo o equipo donde están).
+4. Asignar el patrocinador con `New-MgUserSponsorByRef -UserId <invitado> -BodyParameter @{'@odata.id'='https://graph.microsoft.com/v1.0/users/<patrocinador>'}`.
+5. Si el patrocinador está deshabilitado, sustituirlo por su manager (`Get-MgUserManager`) y quitar el antiguo con `Remove-MgUserSponsorDirectoryObjectByRef`.
+6. Invitados sin ninguna pista: enviar la lista al equipo de identidad para asignarlos a mano.
+
+**Fase 3. Confirmación trimestral**
+
+1. Agrupar los invitados por patrocinador.
+2. Para cada invitado, reunir el último inicio de sesión (`signInActivity`), los grupos y equipos a los que pertenece (`Get-MgUserMemberOf`) y las apps asignadas.
+3. Enviar a cada patrocinador una tarjeta por invitado con esos datos y los botones.
+4. Guardar en la tabla la fecha de envío y la respuesta cuando llegue.
+5. Si responde «Retirar», o no responde en 15 días tras un recordatorio, deshabilitar con `Update-MgUser -AccountEnabled:$false` y revocar sesiones.
+6. Borrar los invitados deshabilitados a los 30 días con `Remove-MgUser`.
+
+**Fase 4. Pruebas y producción**
+
+1. Probar con dos invitados de prueba y un patrocinador ficticio.
+2. Programar la asignación cada semana y la confirmación cada trimestre.
+3. Alternativa nativa con ID Governance: paquetes de acceso para externos con caducidad y revisiones de acceso con los patrocinadores como revisores.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Para invitados sin patrocinador claro, pasar a Azure OpenAI su dominio, grupos, equipos y actividad para que proponga el patrocinador más probable.
+2. En la tarjeta al patrocinador, añadir un resumen en lenguaje llano de qué puede ver ese invitado.
 
 ### C1.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: User.ReadWrite.All, AuditLog.Read.All.
 - Logic App o Teams Workflows para las confirmaciones.
+- Storage Account (Table) para el seguimiento.
 - Licencia: Free; Microsoft Entra ID Governance para paquetes de acceso de externos.
 
 ### C1.5 Problema
@@ -83,17 +114,43 @@ El agente compara la configuración con el uso real y propone ajustes razonados:
 
 ### C2.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Policy.Read.All y AuditLog.Read.All.
-2. Leer la configuración: Get-MgPolicyCrossTenantAccessPolicyDefault y Get-MgPolicyCrossTenantAccessPolicyPartner.
-3. Medir el uso real: en Log Analytics, SigninLogs con HomeTenantId distinto de ResourceTenantId, agrupado por tenant (o el libro Cross-tenant access activity).
-4. Detectar socios configurados sin actividad en 90 días, confianza en MFA o dispositivo de tenants sin acuerdo y tenants con actividad sin configuración específica.
-5. Exportar la configuración a JSON en blob versionado para comparar cambios.
-6. Capa de agente: redacta la ficha de cada socio y propone ajustes.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base, incluida la configuración de diagnóstico que envía SignInLogs (también los no interactivos) a Log Analytics.
+2. Conceder a la identidad administrada `Policy.Read.All` y `AuditLog.Read.All`.
+3. Dar a la identidad administrada el rol Log Analytics Reader sobre el workspace para consultar desde el runbook con `Invoke-AzOperationalInsightsQuery`.
+4. Pedir a compras o al área legal la lista de organizaciones con acuerdo de colaboración y su tenant ID (se obtiene con `https://login.microsoftonline.com/<dominio>/.well-known/openid-configuration`).
+5. Crear el contenedor `config-crosstenant` con versionado de blobs activado.
+
+**Fase 2. Inventario de la configuración**
+
+1. Crear el runbook `Get-AccesoEntreTenants` y conectar con `Connect-MgGraph -Identity`.
+2. Leer la configuración por defecto: `Get-MgPolicyCrossTenantAccessPolicyDefault` (B2B collaboration y B2B direct connect, entrante y saliente, y `inboundTrust`).
+3. Leer la configuración por socio: `Get-MgPolicyCrossTenantAccessPolicyPartner -All`.
+4. Para cada socio, resolver el nombre de la organización con `Invoke-MgGraphRequest GET "/v1.0/tenantRelationships/findTenantInformationByTenantId(tenantId='<id>')"` (requiere `CrossTenantInformation.ReadBasic.All`).
+5. Exportar todo a JSON y subirlo al contenedor; el versionado guarda el histórico.
+
+**Fase 3. Uso real**
+
+1. Consultar en Log Analytics los inicios de sesión entrantes de invitados: `SigninLogs` y `AADNonInteractiveUserSignInLogs` con `HomeTenantId` distinto del tenant propio, agrupados por `HomeTenantId` con recuento y última fecha.
+2. Consultar los salientes (usuarios propios en otros tenants): filtrar por `ResourceTenantId` distinto del propio.
+3. Cruzar con la configuración: socios configurados sin actividad en 90 días; tenants con actividad alta sin configuración específica; socios con `inboundTrust` (MFA o dispositivo conforme) que no están en la lista de acuerdos.
+4. Comparar el JSON de hoy con el anterior y listar cambios.
+
+**Fase 4. Informe y producción**
+
+1. Generar un informe mensual con los tres hallazgos y los cambios, y enviarlo al equipo de identidad.
+2. Para cambios en la configuración, preparar el comando (`Update-MgPolicyCrossTenantAccessPolicyPartner`) y ejecutarlo solo tras aprobación, con una identidad aparte que tenga `Policy.ReadWrite.CrossTenantAccess`.
+3. Crear una alerta en Log Analytics sobre AuditLogs para cualquier cambio en la configuración entre tenants.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI la configuración y el uso de cada socio para que redacte una ficha: quién es, qué se permite, cuánto se usa y qué ajuste recomienda.
 
 ### C2.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Policy.Read.All, AuditLog.Read.All; para cambios, Policy.ReadWrite.CrossTenantAccess con aprobación.
+- Automation Account con identidad administrada.
+- Graph: Policy.Read.All, AuditLog.Read.All, CrossTenantInformation.ReadBasic.All; para cambios, Policy.ReadWrite.CrossTenantAccess con aprobación.
 - Log Analytics workspace con la configuración de diagnóstico de Entra enviando AuditLogs y SignInLogs (exige P1; coste por GB ingerido).
 - Storage Account con versionado de blobs.
 - Licencia: P1 (exportar registros).
@@ -148,17 +205,43 @@ El agente propone el mejor candidato a owner analizando quién publica y compart
 
 ### C3.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Group.Read.All, Reports.Read.All y GroupMember.ReadWrite.All.
-2. Get-MgGroup -Filter "groupTypes/any(c:c eq 'Unified')" -All y Get-MgGroupOwner por grupo.
-3. Sin owner o con owners deshabilitados: proponer al miembro más activo (informes de actividad de Teams y grupos con Get-MgReportOffice365GroupActivityDetail).
-4. Activar la directiva nativa de grupos sin owner, que pide a los miembros activos que acepten la propiedad.
-5. Activar la caducidad de grupos con New-MgGroupLifecyclePolicy (por ejemplo, 180 días) para que los owners renueven o el grupo caduque.
-6. Tras confirmación, añadir el owner con New-MgGroupOwnerByRef.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Group.Read.All`, `Reports.Read.All` y `GroupMember.ReadWrite.All`.
+2. En el centro de administración de Microsoft 365, Settings, Org settings, Reports, desactivar «Display concealed user, group, and site names in all reports» para que los informes muestren nombres reales.
+3. Activar la directiva nativa de grupos sin owner: en Entra, Groups, General, «Ownerless group policy»; elegir cuántos miembros activos reciben la invitación a ser owner y la frecuencia.
+4. Definir la política de caducidad: en Entra, Groups, Expiration, por ejemplo 180 días, con aviso a los owners y correo de respaldo para grupos sin owner; o por código con `New-MgGroupLifecyclePolicy -GroupLifetimeInDays 180 -ManagedGroupTypes All -AlternateNotificationEmails <buzón>`.
+
+**Fase 2. Runbook de detección**
+
+1. Crear el runbook `Get-GruposSinOwner` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los grupos de Microsoft 365: `Get-MgGroup -Filter "groupTypes/any(c:c eq 'Unified')" -All -Property id,displayName,mail,createdDateTime,resourceProvisioningOptions`.
+3. Para cada grupo, leer los owners con `Get-MgGroupOwner -GroupId <id> -All` y comprobar si están habilitados.
+4. Marcar los grupos sin owner, con un solo owner o con todos los owners deshabilitados.
+5. Leer la actividad: `Get-MgReportOffice365GroupActivityDetail -Period D90 -OutFile <ruta>` y, para equipos, `Get-MgReportTeamActivityDetail -Period D90`.
+6. Para los grupos sin owner, obtener los miembros (`Get-MgGroupMember`) y su actividad en Teams (`Get-MgReportTeamUserActivityUserDetail`), y elegir como candidato al miembro más activo.
+7. Marcar como candidatos a archivar los grupos sin owner y sin actividad en 90 días.
+
+**Fase 3. Acción**
+
+1. Enviar al candidato una tarjeta para aceptar ser owner; si acepta, añadirlo con `New-MgGroupOwnerByRef -GroupId <id> -BodyParameter @{'@odata.id'='https://graph.microsoft.com/v1.0/users/<id>'}`.
+2. Para los grupos sin actividad, enviar la lista al equipo de colaboración para archivar el equipo (`Invoke-MgArchiveTeam`) o dejar que caduque.
+3. Registrar todo en una tabla para el seguimiento.
+
+**Fase 4. Pruebas y producción**
+
+1. Probar con un grupo de prueba sin owner y con actividad simulada.
+2. Programar el runbook cada semana.
+3. Medir el número de grupos sin owner y la tasa de aceptación.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI el nombre, la descripción, los miembros y la actividad del grupo para que proponga el owner más lógico (por ejemplo, el responsable del departamento al que pertenecen casi todos) y redacte la invitación.
 
 ### C3.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Group.Read.All, Reports.Read.All, GroupMember.ReadWrite.All.
+- Automation Account con identidad administrada.
+- Graph: Group.Read.All, Reports.Read.All, GroupMember.ReadWrite.All; TeamSettings.ReadWrite.All para archivar equipos.
 - En el centro de administración de M365, desactivar la ocultación de nombres en informes para ver usuarios reales.
 - Licencia: P1 (caducidad y directiva de grupos sin owner).
 
@@ -214,17 +297,43 @@ El agente investiga la causa de cada cambio brusco: compara los miembros antes y
 
 ### C4.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Group.Read.All.
-2. Get-MgGroup -Filter "groupTypes/any(c:c eq 'DynamicMembership')" -All -Property id,displayName,membershipRule,membershipRuleProcessingState.
-3. Detectar reglas en pausa (membershipRuleProcessingState Paused) y, con la API beta, el estado de procesamiento con errores.
-4. Contar miembros (Get-MgGroupMemberCount) y compararlo con el valor anterior guardado en Table; alertar si cambia más de un 20 % o cae a cero.
-5. Probar la regla contra usuarios concretos con POST /groups/{id}/evaluateDynamicMembership (beta).
-6. Capa de agente: explica la regla en lenguaje llano, detecta el atributo culpable y propone la corrección.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Group.Read.All` (y `GroupMember.Read.All` para contar miembros).
+2. Crear la tabla `HistoricoGruposDinamicos` en la Storage Account (PartitionKey = id del grupo, RowKey = fecha, recuento de miembros, estado).
+3. Identificar con los responsables qué grupos dinámicos son críticos (licencias, acceso condicional, apps) y anotar el umbral de cambio tolerable de cada uno.
+
+**Fase 2. Runbook de vigilancia**
+
+1. Crear el runbook `Watch-GruposDinamicos` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los grupos dinámicos: `Get-MgGroup -Filter "groupTypes/any(c:c eq 'DynamicMembership')" -All -Property id,displayName,membershipRule,membershipRuleProcessingState`.
+3. Marcar los que tienen `membershipRuleProcessingState` en `Paused`.
+4. Leer el estado de procesamiento con la API beta: `Invoke-MgGraphRequest GET "/beta/groups/<id>?`$select=membershipRuleProcessingStatus"\` y marcar los que tienen error.
+5. Contar miembros con `Get-MgGroupMemberCount -GroupId <id> -ConsistencyLevel eventual`.
+6. Comparar con el último recuento de la tabla; marcar caídas a cero y cambios por encima del umbral (por defecto, 20 %).
+7. Guardar el recuento de hoy en la tabla.
+8. Para cada grupo marcado, leer los últimos cambios de la regla en AuditLogs (`Update group`, propiedad `MembershipRule`) para saber quién la cambió.
+
+**Fase 3. Validación de reglas**
+
+1. Para probar una regla nueva o sospechosa contra usuarios concretos: `Invoke-MgGraphRequest POST "/beta/groups/<id>/evaluateDynamicMembership"` con el `memberId` y, opcionalmente, la `membershipRule` a probar; la respuesta indica si el usuario cumple cada parte.
+2. Incluir el resultado en la alerta para que el equipo vea qué cláusula falla.
+
+**Fase 4. Alertas y producción**
+
+1. Enviar una tarjeta a Teams por grupo afectado con: regla, estado, recuento anterior y actual, quién cambió la regla y cuándo.
+2. Programar el runbook cada hora para los críticos y cada día para el resto.
+3. Probar cambiando la regla de un grupo de prueba para que se quede sin miembros.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar la regla a Azure OpenAI para que la explique en lenguaje llano.
+2. Pedirle que identifique el atributo culpable (por ejemplo, un departamento renombrado en AD) y proponga la regla corregida.
 
 ### C4.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Group.Read.All.
+- Automation Account con identidad administrada.
+- Graph: Group.Read.All, GroupMember.Read.All, AuditLog.Read.All.
 - Storage Account (Table) con el histórico de recuentos.
 - Licencia: P1 (grupos dinámicos).
 
@@ -279,11 +388,38 @@ El agente propone el nombre y la clasificación correctos leyendo la descripció
 
 ### C5.3 Pasos para hacerlo realidad
 
-1. Configurar la directiva de nombres de grupos de Microsoft 365 (configuración de directorio Group.Unified: PrefixSuffixNamingRequirement y CustomBlockedWordsList).
-2. Habilitar etiquetas de confidencialidad para grupos (EnableMIPLabels) y publicar etiquetas con ajustes de grupo en Purview.
-3. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Group.Read.All.
-4. Runbook semanal: Get-MgGroup -All -Property displayName,assignedLabels y comprobar con una expresión regular los grupos anteriores a la directiva y los que no tienen etiqueta.
-5. Enviar al owner el nombre y la etiqueta propuestos; aplicar tras su confirmación.
+**Fase 1. Diseño**
+
+1. Acordar la convención de nombres: prefijo por tipo (por ejemplo, `GRP-` seguridad, `M365-` colaboración, `DL-` distribución), código de departamento y sufijo de entorno.
+2. Acordar la lista de palabras bloqueadas (por ejemplo, CEO, Admin, Payroll) y el esquema de clasificación (Público, Interno, Confidencial).
+3. Diseñar en Purview las etiquetas de confidencialidad con ajustes de grupo: privacidad, acceso de invitados y acceso desde dispositivos no gestionados.
+
+**Fase 2. Configuración nativa**
+
+1. Directiva de nombres de Microsoft 365: en Entra, Groups, Naming policy, definir prefijo y sufijo con atributos (por ejemplo, `[Department]`) y cargar las palabras bloqueadas; o con `New-MgBetaDirectorySetting` a partir de la plantilla `Group.Unified` (`PrefixSuffixNamingRequirement`, `CustomBlockedWordsList`).
+2. Habilitar las etiquetas para grupos: en la configuración `Group.Unified`, poner `EnableMIPLabels` en `True` y ejecutar `Execute-AzureAdLabelSync` en Security & Compliance PowerShell.
+3. Publicar las etiquetas en Purview y, si se quiere, hacerlas obligatorias al crear grupos.
+4. Restringir la creación de grupos a un grupo autorizado (`EnableGroupCreation` en `False` y `GroupCreationAllowedGroupId`) si la organización lo decide.
+
+**Fase 3. Runbook de cumplimiento para grupos existentes**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Group.Read.All`.
+2. Crear el runbook `Test-NomenclaturaGrupos`: `Get-MgGroup -All -Property id,displayName,mailNickname,groupTypes,securityEnabled,assignedLabels,createdDateTime`.
+3. Comprobar cada nombre con la expresión regular de la convención según el tipo de grupo.
+4. Comprobar si los grupos de Microsoft 365 tienen etiqueta (`assignedLabels`).
+5. Proponer un nombre nuevo para cada incumplimiento.
+6. Enviar a cada owner su lista con nombre actual, nombre propuesto y etiqueta propuesta.
+7. Tras su confirmación, renombrar con `Update-MgGroup -DisplayName` (requiere `Group.ReadWrite.All` en una identidad aparte) y asignar la etiqueta.
+
+**Fase 4. Pruebas y producción**
+
+1. Crear un grupo con un nombre incorrecto y comprobar que la directiva añade prefijo y sufijo.
+2. Programar el runbook cada semana.
+3. Medir el porcentaje de grupos con nombre y etiqueta correctos.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI el nombre, la descripción, los miembros y el contenido aparente del grupo para que proponga un nombre conforme y una etiqueta coherente.
 
 ### C5.4 Qué se necesita
 

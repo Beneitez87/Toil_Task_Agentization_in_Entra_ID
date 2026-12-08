@@ -16,12 +16,38 @@ El agente hace la investigación que hoy hace un analista a mano. Reúne los ini
 
 ### F1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): IdentityRiskyUser.ReadWrite.All e IdentityRiskEvent.Read.All.
-2. Cada hora: Get-MgRiskyUser -Filter "riskState eq 'atRisk'" y Get-MgRiskDetection para el detalle.
-3. Enriquecer con los inicios de sesión recientes (ubicación, dispositivo) y cambios de métodos de MFA.
-4. Directivas de acceso condicional basadas en riesgo: riesgo de usuario alto, cambio de contraseña seguro; riesgo de inicio de sesión, MFA.
-5. Tras la revisión: Confirm-MgRiskyUserCompromised o Invoke-MgDismissRiskyUser; si se confirma, Revoke-MgUserSignInSession y ticket.
-6. Capa de agente: Security Copilot o un playbook de Sentinel que resume el caso y propone la acción.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada IdentityRiskyUser.ReadWrite.All, IdentityRiskEvent.Read.All y AuditLog.Read.All con New-MgServicePrincipalAppRoleAssignment (Privileged Role Administrator activado por PIM).
+3. Confirmar que la configuración de diagnóstico de Entra envía RiskyUsers, UserRiskEvents y SignInLogs al workspace.
+
+**Fase 2. Directivas de riesgo**
+
+1. Crear la directiva de acceso condicional de riesgo de usuario alto: exigir cambio de contraseña seguro con MFA.
+2. Crear la directiva de riesgo de inicio de sesión medio o alto: exigir MFA.
+3. Probar ambas en modo solo informe dos semanas y revisar el impacto en el libro de Conditional Access insights.
+4. Activar la escritura diferida de contraseñas (password writeback) en Entra Connect para que el cambio llegue a AD.
+
+**Fase 3. Triaje automático cada hora**
+
+1. Runbook Get-RiskTriage: Get-MgRiskyUser -Filter "riskState eq 'atRisk'" -All.
+2. Para cada usuario, Get-MgRiskDetection -Filter "userId eq '{id}'" para ver tipo de detección, IP y ubicación.
+3. Enriquecer con los inicios de sesión de las últimas 24 horas (Get-MgAuditLogSignIn) y con cambios recientes de métodos de MFA (AuditLogs).
+4. Clasificar: falso positivo probable (viaje conocido, IP corporativa), dudoso o compromiso probable.
+
+**Fase 4. Respuesta con aprobación**
+
+1. Enviar a Teams una tarjeta con el resumen del caso y tres botones: descartar, confirmar compromiso o investigar.
+2. Descartar: Invoke-MgDismissRiskyUser.
+3. Confirmar: Confirm-MgRiskyUserCompromised, Revoke-MgUserSignInSession, restablecer la contraseña en AD si el usuario es sincronizado (Hybrid Runbook Worker) y abrir ticket.
+4. Registrar cada decisión y quién la tomó.
+
+**Fase 5. Capa de agente**
+
+1. Activar Security Copilot en Entra o un playbook de Sentinel que redacte el resumen del caso y proponga la acción.
+2. El agente solo propone; la acción la confirma una persona.
+3. Medir el tiempo medio entre detección y cierre antes y después.
 
 ### F1.4 Qué se necesita
 
@@ -85,12 +111,35 @@ El agente investiga cada pico: separa un ataque real de un fallo masivo legítim
 
 ### F2.3 Pasos para hacerlo realidad
 
-1. Enviar SignInLogs a Log Analytics o Sentinel.
-2. KQL: SigninLogs con ResultType 50126 agrupado por IPAddress en ventanas de 1 hora, alertando si dcount(UserPrincipalName) supera 20 con pocos intentos por usuario.
-3. Regla analítica de Sentinel (hay plantilla de password spray para Entra ID) o alerta de Azure Monitor.
-4. Playbook (Logic App): enriquecer la IP con inteligencia de amenazas y buscar éxitos posteriores desde la misma IP (ResultType 0), que elevan la gravedad.
-5. Contención con aprobación: añadir la IP a una ubicación con nombre bloqueada por acceso condicional y forzar cambio de contraseña a los afectados.
-6. Revisar el umbral de bloqueo inteligente (Smart Lockout).
+**Fase 1. Datos**
+
+1. Confirmar que SignInLogs y NonInteractiveUserSignInLogs llegan a Log Analytics o a Microsoft Sentinel.
+2. Si se usa Sentinel, instalar la solución Microsoft Entra ID desde el Content hub.
+
+**Fase 2. Detección**
+
+1. Escribir la consulta KQL: SigninLogs | where ResultType == "50126" | summarize Usuarios = dcount(UserPrincipalName), Intentos = count() by IPAddress, bin(TimeGenerated, 1h) | where Usuarios > 20 and Intentos / Usuarios < 3.
+2. Añadir la búsqueda de éxitos posteriores desde la misma IP (ResultType == "0") en las 24 horas siguientes, que suben la gravedad.
+3. Crear la regla analítica en Sentinel a partir de la plantilla de password spray, o una alerta de búsqueda de registros en Azure Monitor cada 15 minutos.
+4. Ajustar el umbral con dos semanas de datos para evitar falsos positivos de proxies corporativos.
+
+**Fase 3. Enriquecimiento automático**
+
+1. Playbook (Logic App) asociado a la regla: consultar la reputación de la IP en la inteligencia de amenazas de Microsoft o en un servicio externo.
+2. Listar los usuarios afectados y marcar los que tuvieron un inicio de sesión correcto.
+3. Publicar el resumen en el canal de seguridad de Teams.
+
+**Fase 4. Contención con aprobación**
+
+1. Tarjeta de aprobación en Teams para el analista de guardia.
+2. Al aprobar: añadir la IP a una ubicación con nombre bloqueada por una directiva de acceso condicional (Update-MgIdentityConditionalAccessNamedLocation).
+3. Forzar cambio de contraseña y revocar sesiones a los usuarios con éxito desde esa IP.
+4. Retirar la IP del bloqueo pasados 30 días si no hay más actividad.
+
+**Fase 5. Prevención**
+
+1. Revisar el umbral y la duración del bloqueo inteligente (Smart Lockout) y la lista de contraseñas prohibidas personalizada.
+2. Desplegar Microsoft Entra Password Protection en los controladores de dominio para AD.
 
 ### F2.4 Qué se necesita
 
@@ -151,11 +200,34 @@ El agente analiza cada consentimiento sospechoso: quién es el editor, desde cu�
 
 ### F3.3 Pasos para hacerlo realidad
 
-1. Enviar AuditLogs a Log Analytics.
-2. KQL sobre la operación Consent to application: consentimientos a apps de editor no verificado, multitenant recién creadas o con ámbitos de riesgo (Mail.Read, Files.ReadWrite.All, offline_access).
-3. Enriquecer con Get-MgServicePrincipal (verifiedPublisher, appOwnerOrganizationId, createdDateTime) y contar cuántos usuarios han consentido.
-4. Contención con aprobación: Remove-MgOauth2PermissionGrant y Update-MgServicePrincipal -AccountEnabled:$false.
-5. Prevención: limitar el consentimiento de usuario a editores verificados y permisos de bajo impacto (Update-MgPolicyAuthorizationPolicy).
+**Fase 1. Datos y permisos**
+
+1. Confirmar que AuditLogs llega a Log Analytics.
+2. Conceder a la identidad administrada Application.Read.All y, solo para el runbook de contención, DelegatedPermissionGrant.ReadWrite.All y Application.ReadWrite.All.
+
+**Fase 2. Detección**
+
+1. Consulta KQL: AuditLogs | where OperationName == "Consent to application" y extraer la app, el usuario, los permisos concedidos y si fue consentimiento de administrador.
+2. Marcar como sospechosos: editor no verificado, app multitenant creada hace menos de 30 días, o ámbitos de riesgo (Mail.Read, Mail.ReadWrite, Files.ReadWrite.All, offline\_access).
+3. Alerta de búsqueda de registros cada 15 minutos que lanza el runbook de enriquecimiento.
+
+**Fase 3. Enriquecimiento**
+
+1. Get-MgServicePrincipal -ServicePrincipalId {id} para leer verifiedPublisher, appOwnerOrganizationId, createdDateTime y replyUrls.
+2. Get-MgOauth2PermissionGrant -Filter "clientId eq '{id}'" para contar cuántos usuarios han consentido y con qué ámbitos.
+3. Clasificar el riesgo y publicar el caso en Teams.
+
+**Fase 4. Contención con aprobación**
+
+1. Botón de aprobación en la tarjeta de Teams.
+2. Al aprobar: Remove-MgOauth2PermissionGrant para cada concesión y Update-MgServicePrincipal -AccountEnabled:$false.
+3. Revocar las sesiones de los usuarios afectados y abrir ticket.
+
+**Fase 5. Prevención**
+
+1. Limitar el consentimiento de usuario a editores verificados y permisos de bajo impacto con Update-MgPolicyAuthorizationPolicy (permissionGrantPoliciesAssigned).
+2. Activar el flujo de solicitud de consentimiento de administrador con revisores designados.
+3. Capa de agente: el agente explica en lenguaje claro qué puede hacer la app con esos permisos para que el revisor decida rápido.
 
 ### F3.4 Qué se necesita
 
@@ -215,12 +287,33 @@ El agente prioriza las recomendaciones según el contexto de la empresa, no solo
 
 ### F4.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): DirectoryRecommendations.Read.All y SecurityEvents.Read.All.
-2. Recomendaciones de Entra: GET beta/directory/recommendations.
-3. Secure Score: Get-MgSecuritySecureScore -Top 1 y Get-MgSecuritySecureScoreControlProfile filtrando la categoría Identity.
-4. Comparar cada semana con la foto anterior en Table: recomendaciones nuevas y caídas de puntuación.
-5. Crear un elemento de trabajo por recomendación (API de Azure DevOps o Planner) con responsable.
-6. Capa de agente: prioriza por impacto y esfuerzo y redacta el plan.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada DirectoryRecommendations.Read.All y SecurityEvents.Read.All.
+3. Crear en la Storage Account la tabla RecommendationsSnapshot.
+
+**Fase 2. Recogida semanal**
+
+1. Runbook Get-IdentityPosture: Invoke-MgGraphRequest -Uri "beta/directory/recommendations" para las recomendaciones de Entra.
+2. Get-MgSecuritySecureScore -Top 1 para la puntuación actual y Get-MgSecuritySecureScoreControlProfile filtrando controlCategory Identity.
+3. Guardar la foto de la semana en la tabla.
+
+**Fase 3. Comparación**
+
+1. Comparar con la semana anterior: recomendaciones nuevas, recomendaciones cerradas y controles cuya puntuación ha bajado.
+2. Calcular el impacto (puntos de Secure Score) de cada recomendación abierta.
+
+**Fase 4. Seguimiento del trabajo**
+
+1. Crear un elemento de trabajo por recomendación nueva mediante la API de Azure DevOps (con token en Key Vault) o de Planner (Tasks.ReadWrite.All).
+2. Asignar un responsable según la categoría (identidad, aplicaciones, dispositivos).
+3. Cerrar el elemento cuando la recomendación desaparece.
+
+**Fase 5. Informe y capa de agente**
+
+1. Correo semanal al responsable de identidad con la evolución de la puntuación.
+2. Azure OpenAI prioriza las recomendaciones por impacto y esfuerzo y redacta el plan de la semana.
 
 ### F4.4 Qué se necesita
 
@@ -280,12 +373,35 @@ El agente revisa los casos dudosos antes de eliminar: un dispositivo sin activid
 
 ### F5.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Device.ReadWrite.All, BitLockerKey.Read.All y DeviceManagementServiceConfig.Read.All.
-2. Get-MgDevice -All -Property id,displayName,approximateLastSignInDateTime,trustType,operatingSystem,accountEnabled,isCompliant,isManaged.
-3. Obsoletos: más de 90 días sin inicio de sesión. Los unidos a AD híbrido (trustType ServerAd) se limpian en AD, no en Entra.
-4. Excluir los dispositivos de Windows Autopilot (consultar Intune) y exportar las claves de BitLocker antes de borrar, porque se pierden con el dispositivo.
-5. Fase 1: Update-MgDevice -AccountEnabled:$false. Fase 2, a los 60 días: Remove-MgDevice.
-6. Sospechosos: usuarios con muchos registros recientes o sistemas sin soporte.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Device.ReadWrite.All, BitLockerKey.Read.All y DeviceManagementServiceConfig.Read.All.
+3. Crear un contenedor de Storage con inmutabilidad para las claves de BitLocker exportadas, o mejor guardarlas en Key Vault.
+
+**Fase 2. Inventario**
+
+1. Runbook Get-StaleDevices: Get-MgDevice -All -Property id,displayName,approximateLastSignInDateTime,trustType,operatingSystem,accountEnabled,isCompliant,isManaged.
+2. Marcar como obsoletos los que llevan más de 90 días sin iniciar sesión.
+3. Separar los unidos a AD híbrido (trustType ServerAd): esos se limpian en AD y Entra Connect los borra después.
+
+**Fase 3. Exclusiones y salvaguardas**
+
+1. Consultar Intune (Get-MgDeviceManagementWindowsAutopilotDeviceIdentity) y excluir los dispositivos de Autopilot.
+2. Exportar las claves de BitLocker de cada dispositivo (Get-MgInformationProtectionBitlockerRecoveryKey -Property key) antes de tocarlo.
+3. Enviar la lista al equipo de puesto de trabajo para revisión.
+
+**Fase 4. Limpieza en dos fases**
+
+1. Fase de deshabilitado: Update-MgDevice -DeviceId {id} -AccountEnabled:$false y etiqueta con la fecha en extensionAttributes.
+2. A los 60 días sin reclamaciones: Remove-MgDevice.
+3. Registrar cada acción en Log Analytics.
+
+**Fase 5. Dispositivos sospechosos**
+
+1. Detectar usuarios con muchos registros de dispositivo recientes y sistemas operativos sin soporte.
+2. Avisar al equipo de seguridad.
+3. Capa de agente: resume el estado del parque y propone la lista de limpieza del mes.
 
 ### F5.4 Qué se necesita
 

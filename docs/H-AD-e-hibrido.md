@@ -16,12 +16,37 @@ El agente hace el trabajo de diagnóstico que hoy requiere saltar entre el porta
 
 ### H1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Organization.Read.All y User.Read.All.
-2. Get-MgOrganization -Property onPremisesLastSyncDateTime; alertar si supera 2 horas (el ciclo normal es 30 minutos).
-3. Errores de sincronización: Get-MgUser -All -Property onPremisesProvisioningErrors y filtrar en el script.
-4. En el servidor de Entra Connect (Hybrid Runbook Worker): Get-ADSyncScheduler (estado, modo staging) y resultados de los perfiles de ejecución.
-5. Activar Entra Connect Health para alertas de agentes y exportaciones.
-6. Aviso en Teams con el error y la guía de solución.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Organization.Read.All y User.Read.All.
+3. Registrar el servidor de Entra Connect como Hybrid Runbook Worker (vía Azure Arc) para poder ejecutar comandos ADSync en local, con una cuenta del grupo ADSyncOperators y no de administrador.
+
+**Fase 2. Comprobación de la última sincronización**
+
+1. Runbook Test-SyncHealth cada 30 minutos: Get-MgOrganization -Property onPremisesLastSyncDateTime,onPremisesSyncEnabled.
+2. Si han pasado más de 2 horas desde la última sincronización (el ciclo normal es de 30 minutos), lanzar alerta.
+
+**Fase 3. Errores de sincronización**
+
+1. Get-MgUser -All -Property id,userPrincipalName,onPremisesProvisioningErrors y quedarse con los que tienen errores.
+2. Clasificar los errores frecuentes: atributo duplicado (proxyAddresses o userPrincipalName), UPN con dominio no verificado, valores no válidos.
+3. Añadir a cada error la guía de solución (qué atributo corregir en AD y dónde).
+
+**Fase 4. Estado del servidor**
+
+1. En el Hybrid Runbook Worker: Get-ADSyncScheduler para ver SyncCycleEnabled, StagingModeEnabled y NextSyncCycleStartTimeInUTC.
+2. Get-ADSyncRunProfileResult -NumberRequested 10 para revisar los últimos ciclos y sus errores de exportación.
+3. Alertar si el programador está desactivado o el servidor está en modo staging sin que nadie lo haya planificado.
+
+**Fase 5. Salud y avisos**
+
+1. Instalar y activar Entra Connect Health para recibir alertas de agentes, exportaciones y umbral de borrado accidental.
+2. Enviar a Teams un aviso con el error, los objetos afectados y la guía de solución.
+
+**Fase 6. Capa de agente**
+
+1. El agente lee el error, busca el objeto en AD y propone la corrección exacta del atributo; la aplica una persona.
 
 ### H1.4 Qué se necesita
 
@@ -81,11 +106,34 @@ El agente interpreta los eventos y explica la causa en lenguaje llano: «la cuen
 
 ### H2.3 Pasos para hacerlo realidad
 
-1. Activar la auditoría de bloqueos en los DC (evento 4740 en el PDC emulator, y 4771 y 4625).
-2. Recoger esos eventos con Azure Monitor Agent y una regla de recopilación de datos hacia Log Analytics, o usar Defender for Identity.
-3. KQL que muestra el equipo de origen del bloqueo (CallerComputerName del 4740).
-4. Autoservicio: SSPR con escritura diferida de contraseñas y desbloqueo de cuenta (Entra Connect).
-5. Agente en Teams: verifica la identidad, ejecuta Unlock-ADAccount en el Hybrid Runbook Worker y explica la causa (contraseña antigua en el móvil, unidad mapeada, etc.).
+**Fase 1. Auditoría en los controladores de dominio**
+
+1. GPO de auditoría avanzada en la OU Domain Controllers: Account Management (User Account Management) para el evento 4740, y Account Logon (Kerberos Authentication Service) para el 4771, más Logon para el 4625.
+2. Comprobar en el PDC emulator (Get-ADDomain | Select PDCEmulator) que el evento 4740 aparece.
+
+**Fase 2. Recogida de eventos**
+
+1. Conectar los DC a Azure Arc e instalar Azure Monitor Agent.
+2. Crear una regla de recopilación de datos con consulta XPath para los eventos 4740, 4771 y 4625 hacia Log Analytics.
+3. Alternativa: Microsoft Defender for Identity, que ya recoge y correlaciona estos eventos.
+
+**Fase 3. Diagnóstico automático**
+
+1. Consulta KQL sobre SecurityEvent | where EventID == 4740 para obtener la cuenta y CallerComputerName (equipo de origen del bloqueo).
+2. Cruzar con 4771 y 4625 para ver la frecuencia y el tipo de intento.
+3. Catálogo de causas frecuentes por origen: móvil con contraseña antigua, unidad mapeada, tarea programada o servicio con credenciales guardadas.
+
+**Fase 4. Autoservicio**
+
+1. Activar SSPR con escritura diferida de contraseñas y la opción de desbloquear la cuenta sin restablecer en Entra Connect.
+2. Comunicar a los usuarios el enlace de autoservicio (aka.ms/sspr).
+
+**Fase 5. Capa de agente**
+
+1. Agente de Copilot Studio en Teams: verifica la identidad del usuario (MFA o aprobación del responsable).
+2. Llama a un runbook en el Hybrid Runbook Worker que ejecuta Unlock-ADAccount con una gMSA delegada solo para desbloquear en las OU de usuarios.
+3. Explica al usuario la causa probable y cómo evitarla.
+4. Medir los tickets de desbloqueo antes y después.
 
 ### H2.4 Qué se necesita
 
@@ -146,12 +194,33 @@ El agente revisa los casos dudosos: un servidor sin autenticación reciente que 
 
 ### H3.3 Pasos para hacerlo realidad
 
-1. Activar la papelera de reciclaje de AD (Enable-ADOptionalFeature 'Recycle Bin Feature').
-2. En el Hybrid Runbook Worker: Search-ADAccount -AccountInactive -TimeSpan 90.00:00:00 -ComputersOnly y -UsersOnly (lastLogonTimestamp se replica con hasta 14 días de retraso).
-3. Excluir objetos de clúster, servidores críticos y cuentas de servicio por OU o atributo.
-4. Fase 1: Disable-ADAccount, Move-ADObject a la OU de obsoletos y fecha en description.
-5. Fase 2, a los 90 días: Remove-ADObject -Recursive, comprobando antes BitLocker y LAPS.
-6. Los equipos unidos a AD híbrido desaparecen de Entra en la siguiente sincronización.
+**Fase 1. Salvaguardas**
+
+1. Activar la papelera de reciclaje de AD: Enable-ADOptionalFeature 'Recycle Bin Feature' -Scope ForestOrConfigurationSet -Target {bosque}.
+2. Crear la OU Obsoletos con GPO restrictiva y delegar en una gMSA los permisos de deshabilitar, mover y borrar solo sobre las OU objetivo.
+3. Definir exclusiones: objetos de clúster (CNO y VCO), servidores críticos y cuentas de servicio, por OU o por un atributo de exclusión.
+
+**Fase 2. Inventario mensual**
+
+1. Runbook en el Hybrid Runbook Worker: Search-ADAccount -AccountInactive -TimeSpan 90.00:00:00 -ComputersOnly y -UsersOnly.
+2. Tener en cuenta que lastLogonTimestamp se replica con hasta 14 días de retraso.
+3. Aplicar las exclusiones y generar un informe por OU y responsable.
+
+**Fase 3. Deshabilitado**
+
+1. Tras la revisión del informe: Disable-ADAccount.
+2. Move-ADObject a la OU Obsoletos y fecha en description (Set-ADObject).
+3. Registrar cada acción en Log Analytics.
+
+**Fase 4. Borrado**
+
+1. A los 90 días en la OU Obsoletos sin reclamaciones, comprobar que la clave de BitLocker y la contraseña de LAPS ya no se necesitan.
+2. Remove-ADObject -Recursive.
+3. Los equipos unidos a AD híbrido desaparecen de Entra en la siguiente sincronización.
+
+**Fase 5. Capa de agente**
+
+1. El agente resume el informe y propone la lista mensual; la aprobación es humana.
 
 ### H3.4 Qué se necesita
 
@@ -212,11 +281,34 @@ El agente explica cada hallazgo y su riesgo concreto («esta cuenta de servicio 
 
 ### H4.3 Pasos para hacerlo realidad
 
-1. En el Hybrid Runbook Worker: Get-ADGroupMember -Recursive para Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins y Group Policy Creator Owners.
-2. Comparar con la línea base en Table y revisar Get-ADUser -Filter {adminCount -eq 1}.
-3. Riesgos: PasswordNeverExpires, DoesNotRequirePreAuth (AS-REP roasting), cuentas con servicePrincipalName (Kerberoasting), delegación sin restricciones (TrustedForDelegation) y contraseñas de más de un año.
-4. Tiempo real: eventos 4728, 4732 y 4756 con Azure Monitor Agent, o alertas de Defender for Identity.
-5. Recomendar el grupo Protected Users para administradores; opcionalmente, auditorías con PingCastle o Purple Knight.
+**Fase 1. Línea base**
+
+1. Runbook en el Hybrid Runbook Worker con una cuenta de solo lectura: Get-ADGroupMember -Recursive para Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins y Group Policy Creator Owners.
+2. Guardar la foto en la tabla PrivilegedGroupsBaseline de Storage y aprobarla con el responsable de AD.
+
+**Fase 2. Comparación diaria**
+
+1. Comparar la foto del día con la línea base: altas y bajas en cada grupo.
+2. Revisar Get-ADUser -Filter {adminCount -eq 1} para encontrar cuentas que fueron privilegiadas y conservan el atributo.
+
+**Fase 3. Riesgos de configuración**
+
+1. Cuentas privilegiadas con PasswordNeverExpires.
+2. Cuentas con DoesNotRequirePreAuth (expuestas a AS-REP roasting).
+3. Cuentas de usuario con servicePrincipalName (expuestas a Kerberoasting).
+4. Equipos o cuentas con delegación sin restricciones (TrustedForDelegation).
+5. Contraseñas de cuentas privilegiadas con más de un año.
+
+**Fase 4. Tiempo real**
+
+1. Recoger los eventos 4728, 4732 y 4756 (alta en grupos de seguridad) con Azure Monitor Agent, o usar las alertas de Defender for Identity.
+2. Alerta inmediata a Teams si el grupo afectado es privilegiado.
+
+**Fase 5. Endurecimiento y capa de agente**
+
+1. Recomendar el grupo Protected Users para administradores y un modelo de niveles (tiering).
+2. Opcional: auditoría periódica con PingCastle o Purple Knight.
+3. El agente prioriza los hallazgos y redacta el plan de corrección.
 
 ### H4.4 Qué se necesita
 
@@ -276,11 +368,37 @@ El agente planifica la rotación de KRBTGT comprobando antes la salud de la repl
 
 ### H5.3 Pasos para hacerlo realidad
 
-1. KRBTGT: leer PasswordLastSet con Get-ADUser krbtgt -Properties PasswordLastSet; rotar cada 180 días con el script New-KrbtgtKeys.ps1 de Microsoft (primero en simulación), dos veces y separadas más que la vida máxima del ticket (10 horas por defecto).
-2. LAPS: actualizar el esquema (Update-LapsADSchema), GPO de copia en AD y Get-ADComputer -Filter * -Properties msLAPS-PasswordExpirationTime para hallar equipos sin contraseña gestionada.
-3. gMSA: inventario con Get-ADServiceAccount -Filter *; localizar cuentas de servicio clásicas (usuarios con SPN y PasswordNeverExpires).
-4. Migrar a gMSA: Add-KdsRootKey (una vez), New-ADServiceAccount -PrincipalsAllowedToRetrieveManagedPassword e Install-ADServiceAccount en el servidor.
-5. El runbook solo informa y avisa; la rotación de KRBTGT se ejecuta a mano con aprobación.
+**Fase 1. KRBTGT**
+
+1. Runbook mensual de solo lectura: Get-ADUser krbtgt -Properties PasswordLastSet.
+2. Avisar si han pasado más de 180 días.
+3. Rotación manual con aprobación: descargar el script New-KrbtgtKeys.ps1 de Microsoft y ejecutarlo primero en modo simulación.
+4. Primera rotación, esperar más que la vida máxima del ticket (10 horas por defecto) y comprobar la replicación, y después la segunda rotación.
+
+**Fase 2. Windows LAPS**
+
+1. Actualizar el esquema con Update-LapsADSchema y dar permisos al equipo con Set-LapsADComputerSelfPermission en las OU de equipos.
+2. GPO de Windows LAPS con copia de la contraseña en AD (o en Entra para equipos unidos a Entra), complejidad y rotación.
+3. Runbook: Get-ADComputer -Filter \* -Properties msLAPS-PasswordExpirationTime para detectar equipos sin contraseña gestionada.
+4. Avisar al equipo de puesto de trabajo con la lista.
+
+**Fase 3. Inventario de cuentas de servicio**
+
+1. Get-ADServiceAccount -Filter \* para listar las gMSA existentes.
+2. Localizar cuentas de servicio clásicas: usuarios con servicePrincipalName y PasswordNeverExpires.
+3. Priorizar su migración por riesgo.
+
+**Fase 4. Migración a gMSA**
+
+1. Crear la clave raíz KDS una sola vez: Add-KdsRootKey.
+2. New-ADServiceAccount -PrincipalsAllowedToRetrieveManagedPassword con el grupo de servidores que la usarán.
+3. Install-ADServiceAccount y Test-ADServiceAccount en el servidor y cambiar el servicio a la gMSA.
+4. Deshabilitar la cuenta clásica tras un periodo de prueba.
+
+**Fase 5. Capa de agente**
+
+1. El runbook solo informa y avisa; la rotación de KRBTGT y las migraciones las ejecuta una persona con aprobación.
+2. El agente prepara el plan de migración de cada cuenta de servicio con sus dependencias.
 
 ### H5.4 Qué se necesita
 

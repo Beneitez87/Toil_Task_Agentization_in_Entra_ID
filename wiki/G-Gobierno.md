@@ -16,12 +16,41 @@ El agente actúa como un analista de licencias. Para cada usuario con una licenc
 
 ### G1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Organization.Read.All, User.Read.All, Group.Read.All, Reports.Read.All y AuditLog.Read.All.
-2. Get-MgSubscribedSku para comparar prepaidUnits y consumedUnits; alertar por debajo del 5 % libre.
-3. Errores de licencias por grupo: Get-MgGroup -Filter "hasMembersWithLicenseErrors eq true" y Get-MgGroupMemberWithLicenseError.
-4. Licencias en cuentas deshabilitadas o sin actividad en 90 días (assignedLicenses y signInActivity) y licencias directas (licenseAssignmentStates sin assignedByGroup).
-5. Uso por servicio: Get-MgReportOffice365ActiveUserDetail -Period D90.
-6. Informe mensual de ahorro para Finanzas con una tabla de precios en Storage; retirada con Set-MgUserLicense tras aprobación.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Organization.Read.All, User.Read.All, Group.Read.All, Reports.Read.All y AuditLog.Read.All.
+3. Si los informes de uso salen con nombres ocultos, desactivar la ocultación en el centro de administración de Microsoft 365 (Configuración, Informes) con aprobación de privacidad.
+4. Crear en Storage la tabla LicensePrices con el precio mensual de cada SKU, mantenida por Compras.
+
+**Fase 2. Capacidad y errores**
+
+1. Runbook Get-LicenseHealth: Get-MgSubscribedSku y calcular libres = prepaidUnits.enabled menos consumedUnits por SKU.
+2. Alertar si un SKU baja del 5 % libre o queda por debajo de un mínimo absoluto.
+3. Get-MgGroup -Filter "hasMembersWithLicenseErrors eq true" y, para cada grupo, Get-MgGroupMemberWithLicenseError para listar usuarios y causa (falta de licencias, planes en conflicto).
+
+**Fase 3. Licencias desperdiciadas**
+
+1. Get-MgUser -All -Property assignedLicenses,accountEnabled,signInActivity,licenseAssignmentStates.
+2. Marcar licencias en cuentas deshabilitadas y en cuentas sin inicio de sesión en 90 días.
+3. Marcar licencias asignadas de forma directa (licenseAssignmentStates sin assignedByGroup) para pasarlas a grupos.
+4. Get-MgReportOffice365ActiveUserDetail -Period D90 para ver qué servicios usa realmente cada usuario y detectar licencias sobredimensionadas (E5 que solo usa correo).
+
+**Fase 4. Informe y ahorro**
+
+1. Calcular el ahorro mensual con la tabla de precios.
+2. Informe mensual en HTML o Power BI para Finanzas y el responsable de identidad.
+3. Lista de retirada por responsable con fecha límite para objetar.
+
+**Fase 5. Retirada con aprobación**
+
+1. Tras la aprobación, quitar al usuario del grupo de licencias (Remove-MgGroupMemberByRef) o, si es directa, Set-MgUserLicense -RemoveLicenses.
+2. Registrar cada retirada en Log Analytics.
+
+**Fase 6. Capa de agente**
+
+1. Azure OpenAI redacta el informe ejecutivo y propone redimensionamientos por perfil de uso.
+2. Las retiradas siempre pasan por aprobación humana.
 
 ### G1.4 Qué se necesita
 
@@ -83,11 +112,34 @@ Aquí el agente es la pieza central, porque el problema está en la entrada: ent
 
 ### G2.3 Pasos para hacerlo realidad
 
-1. Modelar catálogos y paquetes de acceso en Entitlement Management (New-MgEntitlementManagementCatalog, New-MgEntitlementManagementAccessPackage) con directivas de aprobación del responsable, caducidad y revisión.
-2. Publicar el portal My Access como punto único de petición.
-3. Agente de Copilot Studio en Teams: entiende la petición en lenguaje natural, busca el paquete adecuado (GET identityGovernance/entitlementManagement/accessPackages) y crea la solicitud en nombre del usuario con permisos delegados.
-4. Aprobaciones por el flujo nativo de Entitlement Management.
-5. Extensiones personalizadas (Logic Apps) para recursos que Entra no gestiona, como grupos de AD vía Hybrid Runbook Worker.
+**Fase 1. Diseño del modelo de acceso**
+
+1. Inventariar con los responsables de negocio los accesos más pedidos (grupos, aplicaciones, sitios de SharePoint, roles).
+2. Agruparlos por departamento o función en catálogos y definir cada paquete de acceso: recursos, quién puede pedirlo, aprobadores, duración y revisión.
+3. Delegar la gestión de cada catálogo a su responsable (rol Catalog owner).
+
+**Fase 2. Construcción en Entitlement Management**
+
+1. New-MgEntitlementManagementCatalog para cada catálogo y New-MgEntitlementManagementResourceRequest para añadir los recursos.
+2. New-MgEntitlementManagementAccessPackage y New-MgEntitlementManagementAssignmentPolicy con aprobación del responsable, caducidad (por ejemplo 180 días) y revisión de acceso.
+3. Probar en el tenant de pruebas el ciclo completo: petición, aprobación, asignación y caducidad.
+
+**Fase 3. Punto único de petición**
+
+1. Publicar el portal My Access (myaccess.microsoft.com) y comunicarlo como única vía de petición.
+2. Cerrar las vías antiguas (correos al soporte) con una respuesta automática que redirige al portal.
+
+**Fase 4. Recursos fuera de Entra**
+
+1. Crear extensiones personalizadas (Logic Apps) para recursos que Entra no gestiona.
+2. Para grupos de AD: la Logic App llama a un runbook en el Hybrid Runbook Worker que ejecuta Add-ADGroupMember con una gMSA delegada solo sobre esa OU.
+
+**Fase 5. Capa de agente**
+
+1. Agente de Copilot Studio en Teams que entiende la petición en lenguaje natural.
+2. Busca el paquete adecuado (GET identityGovernance/entitlementManagement/accessPackages) y lo propone al usuario.
+3. Con permisos delegados del usuario, crea la solicitud (POST assignmentRequests); la aprobación sigue el flujo nativo.
+4. Medir el tiempo medio desde la petición hasta el acceso y el número de tickets evitados.
 
 ### G2.4 Qué se necesita
 
@@ -148,12 +200,33 @@ El agente ayuda a cada revisor a decidir con datos: para cada persona que revisa
 
 ### G3.3 Pasos para hacerlo realidad
 
-1. Crear las revisiones con New-MgIdentityGovernanceAccessReviewDefinition: ámbito (grupos con invitados, roles, apps), revisores (owners o responsables), periodicidad trimestral, autoApplyDecisionsEnabled y recomendaciones por inactividad.
-2. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): AccessReview.ReadWrite.All.
-3. Seguimiento: Get-MgIdentityGovernanceAccessReviewDefinitionInstance y sus decisiones; recordatorio con POST .../instances/{id}/sendReminder.
-4. Escalado al responsable del revisor si no responde.
-5. Exportar las decisiones a un blob inmutable como evidencia de auditoría.
-6. Capa de agente: resume para cada revisor qué uso real tiene cada acceso.
+**Fase 1. Alcance y diseño**
+
+1. Decidir qué se revisa: grupos con invitados, roles privilegiados (PIM), aplicaciones críticas y paquetes de acceso.
+2. Decidir los revisores (owners del grupo o responsables del usuario) y el revisor de reserva si no hay owner.
+3. Fijar periodicidad (trimestral), duración (14 días) y qué ocurre si nadie responde (quitar acceso o aplicar la recomendación).
+
+**Fase 2. Creación automatizada**
+
+1. Conceder a la identidad administrada AccessReview.ReadWrite.All.
+2. Runbook New-AccessReviews: New-MgIdentityGovernanceAccessReviewDefinition con scope, reviewers, settings.recurrence, autoApplyDecisionsEnabled $true y recommendationsEnabled $true (recomendación por inactividad de 30 días).
+3. Crear una plantilla JSON por tipo de revisión y guardarla en Git.
+
+**Fase 3. Seguimiento**
+
+1. Runbook semanal: Get-MgIdentityGovernanceAccessReviewDefinitionInstance para las instancias activas y sus decisiones.
+2. A mitad de plazo, recordatorio con POST .../instances/{id}/sendReminder.
+3. A tres días del fin, correo al responsable del revisor que no ha contestado.
+
+**Fase 4. Evidencias**
+
+1. Al cerrar cada instancia, exportar las decisiones a JSON y CSV.
+2. Guardarlas en un contenedor de Storage con directiva de inmutabilidad (retención de un año o la que pida auditoría).
+
+**Fase 5. Capa de agente**
+
+1. Antes de la revisión, el agente prepara para cada revisor un resumen del uso real de cada acceso (último inicio de sesión, actividad en la aplicación).
+2. El revisor decide; el agente no aprueba ni deniega.
 
 ### G3.4 Qué se necesita
 
@@ -214,11 +287,32 @@ El agente explica cada diferencia en lenguaje llano y valora su impacto: «se ha
 
 ### G4.3 Pasos para hacerlo realidad
 
-1. Registrar una app con certificado guardado en Key Vault para Microsoft365DSC; calcular sus permisos con Get-M365DSCCompiledPermissionList.
-2. Exportar la línea base: Export-M365DSCConfiguration -Components AADConditionalAccessPolicy,AADAuthenticationMethodPolicy,AADNamedLocationPolicy,... y guardarla en Git.
-3. Cada día (pipeline de GitHub Actions o Azure DevOps con agente propio): exportar de nuevo y comparar con New-M365DSCDeltaReport.
-4. Si hay diferencias, enviar el informe a Teams con quién hizo el cambio (AuditLogs).
-5. Remediación opcional desde el pipeline con aprobación manual.
+**Fase 1. Identidad para Microsoft365DSC**
+
+1. Registrar una aplicación dedicada con autenticación por certificado; el certificado se guarda en Key Vault.
+2. Calcular los permisos necesarios con Get-M365DSCCompiledPermissionList para los componentes elegidos y concederlos con consentimiento de administrador.
+3. Preparar un agente de compilación propio (máquina virtual o contenedor) con PowerShell 5.1 y el módulo Microsoft365DSC (Update-M365DSCDependencies).
+
+**Fase 2. Línea base**
+
+1. Export-M365DSCConfiguration -Components AADConditionalAccessPolicy,AADAuthenticationMethodPolicy,AADNamedLocationPolicy,AADGroupsSettings,AADRoleSetting con autenticación por certificado.
+2. Revisar el resultado con el equipo y guardarlo en Git como línea base aprobada.
+
+**Fase 3. Detección diaria de deriva**
+
+1. Pipeline de Azure DevOps o GitHub Actions programado a diario en el agente propio.
+2. Exportar de nuevo y comparar con la línea base con New-M365DSCDeltaReport (salida HTML).
+3. Si hay diferencias, publicar el informe en Teams con el webhook guardado en Key Vault.
+4. Consultar AuditLogs para añadir quién hizo cada cambio.
+
+**Fase 4. Decisión**
+
+1. Si el cambio es legítimo, se actualiza la línea base con un pull request.
+2. Si no lo es, se aplica la línea base desde el pipeline (Start-DscConfiguration) con aprobación manual del entorno.
+
+**Fase 5. Capa de agente**
+
+1. El agente explica cada diferencia en lenguaje claro y su impacto de seguridad para que el aprobador decida.
 
 ### G4.4 Qué se necesita
 
@@ -280,11 +374,32 @@ El agente redacta el informe narrativo que acompaña a los datos, relacionando c
 
 ### G5.3 Pasos para hacerlo realidad
 
-1. Definir los indicadores: % de MFA, administradores permanentes, invitados sin patrocinador, cuentas inactivas, cobertura de acceso condicional.
-2. Los runbooks de otras iniciativas envían sus resultados a una tabla personalizada de Log Analytics mediante la Logs Ingestion API (regla de recopilación de datos).
-3. Libro de Azure Monitor o informe de Power BI con la evolución mensual.
-4. Paquete de evidencias (CSV y JSON) en un blob con directiva de inmutabilidad.
-5. Capa de agente: Azure OpenAI redacta el resumen ejecutivo del mes a partir de los indicadores.
+**Fase 1. Indicadores**
+
+1. Acordar con seguridad y auditoría los indicadores: porcentaje de MFA, administradores permanentes, invitados sin patrocinador, cuentas inactivas, cobertura de acceso condicional, secretos próximos a caducar.
+2. Definir umbral y responsable de cada indicador.
+
+**Fase 2. Recogida centralizada**
+
+1. Crear en Log Analytics una tabla personalizada IdentityKpi\_CL y una regla de recopilación de datos (DCR) con su endpoint.
+2. Dar a la identidad administrada el rol Monitoring Metrics Publisher sobre la DCR.
+3. Cada runbook de las demás iniciativas envía su indicador con la Logs Ingestion API al terminar.
+
+**Fase 3. Visualización**
+
+1. Libro de Azure Monitor con la evolución mensual de cada indicador frente a su umbral.
+2. Alternativa: informe de Power BI conectado al workspace.
+
+**Fase 4. Paquete de evidencias**
+
+1. Runbook mensual que exporta los indicadores y los informes de cada iniciativa a CSV y JSON.
+2. Guardarlos en un contenedor de Storage con directiva de inmutabilidad.
+3. Enviar el enlace a auditoría.
+
+**Fase 5. Capa de agente**
+
+1. Azure OpenAI redacta el resumen ejecutivo del mes a partir de los indicadores: qué mejora, qué empeora y qué hacer.
+2. Un responsable revisa el texto antes de enviarlo.
 
 ### G5.4 Qué se necesita
 

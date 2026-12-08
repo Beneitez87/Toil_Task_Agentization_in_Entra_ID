@@ -16,15 +16,55 @@ El cálculo de fechas no necesita inteligencia: es una regla fija. El agente ent
 
 ### A1.3 Pasos para hacerlo realidad
 
-1. Crear un Automation Account (PowerShell 7.4) con identidad administrada de sistema; importar los módulos Microsoft.Graph.Authentication y Microsoft.Graph.Applications.
-2. Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Application.Read.All.
-3. Runbook: Connect-MgGraph -Identity; Get-MgApplication -All -Property id,appId,displayName,passwordCredentials,keyCredentials y Get-MgServicePrincipal -All -Property id,displayName,keyCredentials,preferredTokenSigningKeyEndDateTime (para los certificados de firma SAML).
-4. Calcular los días restantes (endDateTime menos la fecha UTC actual) y quedarse con los umbrales 30, 14, 7 y caducados.
-5. Resolver los owners con Get-MgApplicationOwner; si no hay owner, enviar al buzón del equipo de identidad.
-6. Agrupar por owner y enviar un correo por persona con Send-MgUserMail desde el buzón compartido (POST /users/{buzón}/sendMail).
-7. Registrar en una tabla de Azure Storage el keyId y el umbral avisado, para no repetir avisos; programar el runbook a diario a las 07:00.
-8. A 7 días sin renovar: abrir ticket por la API de la herramienta ITSM o un webhook de Teams.
-9. Capa de agente: el runbook pasa el JSON de apps sin owner a Azure OpenAI para proponer responsable y redactar el aviso según el destinatario.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base (sección «Plataforma base: pasos comunes»): grupo de recursos, Automation Account con identidad administrada, Storage Account y buzón de envío con RBAC for Applications.
+2. Crear un buzón compartido de envío, por ejemplo `avisos-identidad@empresa.com`, con `New-Mailbox -Shared` en Exchange Online PowerShell.
+3. Activar en PIM el rol Privileged Role Administrator y conectarse con `Connect-MgGraph -Scopes AppRoleAssignment.ReadWrite.All,Application.Read.All`.
+4. Conceder a la identidad administrada el permiso `Application.Read.All`: obtener el service principal de Graph con `Get-MgServicePrincipal -Filter "appId eq '00000003-0000-0000-c000-000000000000'"`, localizar el appRole cuyo `Value` es `Application.Read.All` y ejecutar `New-MgServicePrincipalAppRoleAssignment -ServicePrincipalId <id MI> -PrincipalId <id MI> -ResourceId <id Graph> -AppRoleId <id rol>`.
+5. Conceder igual `User.Read.All`, para leer correo, estado y manager de los owners.
+6. Acotar `Mail.Send` al buzón de avisos: `New-ManagementScope -Name "Buzon avisos" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'avisos-identidad@empresa.com'"` y `New-ManagementRoleAssignment -App <appId MI> -Role "Application Mail.Send" -CustomResourceScope "Buzon avisos"`. Comprobar con `Test-ServicePrincipalAuthorization`.
+7. En la Storage Account, crear la tabla `AvisosCredenciales` y dar a la identidad administrada el rol Storage Table Data Contributor con `New-AzRoleAssignment`.
+8. Crear un buzón o lista de respaldo del equipo de identidad para las apps sin owner, y guardar sus direcciones como variables de Automation (`New-AzAutomationVariable`).
+
+**Fase 2. Desarrollo del runbook**
+
+1. Crear el runbook `Invoke-AvisoCaducidadCredenciales` en el runtime de PowerShell 7.4, con los módulos `Microsoft.Graph.Authentication`, `Microsoft.Graph.Applications` y `Az.Storage`.
+2. Primera línea: `Connect-MgGraph -Identity -NoWelcome`.
+3. Leer las app registrations: `Get-MgApplication -All -Property id,appId,displayName,passwordCredentials,keyCredentials`.
+4. Leer los service principals con certificados SAML: `Get-MgServicePrincipal -All -Property id,appId,displayName,keyCredentials,preferredTokenSigningKeyEndDateTime`.
+5. Recorrer cada credencial y calcular `$dias = ($cred.EndDateTime - (Get-Date).ToUniversalTime()).Days`.
+6. Clasificar en tramos (≤30, ≤14, ≤7, ≤0) y descartar las que superan 30 días.
+7. Para cada app afectada, obtener owners con `Get-MgApplicationOwner -ApplicationId <id>` (en service principals, `Get-MgServicePrincipalOwner`), y quedarse solo con los usuarios habilitados.
+8. Sin owner válido: buscar el manager del último owner (`Get-MgUserManager`) o, en su defecto, usar el buzón de respaldo.
+9. Consultar en la tabla si ya se avisó ese `keyId` en ese tramo; si es así, saltarlo.
+10. Agrupar las credenciales por owner y construir un correo HTML con nombre de la app, tipo (secreto o certificado), fecha de caducidad, días restantes y enlace al portal (`https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Credentials/appId/<appId>`).
+11. Enviar con `Send-MgUserMail -UserId avisos-identidad@empresa.com -BodyParameter $mensaje`.
+12. Escribir en la tabla una fila por aviso (PartitionKey = appId, RowKey = keyId + tramo, fecha y destinatarios).
+13. Si el tramo es ≤7 días, enviar copia al equipo de identidad y abrir ticket con `Invoke-RestMethod` contra la API de la herramienta ITSM.
+14. Registrar un resumen final con `Write-Output` (apps revisadas, avisos enviados, errores) para el historial del job.
+
+**Fase 3. Pruebas**
+
+1. Crear una app de prueba con un secreto que caduque en 5 días (`Add-MgApplicationPassword -PasswordCredential @{endDateTime=(Get-Date).AddDays(5)}`).
+2. Ejecutar el runbook en modo prueba, con una variable que redirija todos los correos al equipo de identidad.
+3. Revisar la salida del job, el correo recibido y la fila escrita en la tabla.
+4. Ejecutarlo dos veces seguidas y comprobar que la segunda no repite el aviso.
+5. Probar una app sin owner y comprobar que el aviso llega al buzón de respaldo.
+
+**Fase 4. Puesta en producción**
+
+1. Crear la programación diaria a las 07:00 con `New-AzAutomationSchedule` y enlazarla con `Register-AzAutomationScheduledRunbook`.
+2. Crear una alerta de Azure Monitor sobre los jobs con estado Failed del Automation Account.
+3. Lanzar una campaña inicial para asignar owners a las apps que no tienen.
+4. Revisar al mes cuántas credenciales se renovaron tras el aviso y ajustar los tramos si hace falta.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Desplegar un modelo en Azure OpenAI y dar a la identidad administrada el rol Cognitive Services OpenAI User.
+2. Para cada app sin owner, enviar al modelo un JSON con nombre, descripción, permisos y últimos inicios de sesión, y pedirle un responsable probable con su justificación.
+3. Incluir esa propuesta en el correo al equipo de identidad para que la confirme; nunca asignar owners de forma automática.
+4. Opcional: publicar un agente en Copilot Studio que responda dudas de renovación usando estos pasos como fuente de conocimiento.
 
 ### A1.4 Qué se necesita
 
@@ -90,14 +130,48 @@ El agente traduce los permisos técnicos a riesgos que el owner entiende. En lug
 
 ### A2.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Application.Read.All, DelegatedPermissionGrant.Read.All y AuditLog.Read.All.
-2. Inventario: Get-MgServicePrincipal -All; para cada uno, Get-MgServicePrincipalAppRoleAssignment (permisos de aplicación) y Get-MgServicePrincipalOauth2PermissionGrant (permisos delegados).
-3. Traducir cada appRoleId a su nombre leyendo appRoles del service principal de Microsoft Graph (appId 00000003-0000-0000-c000-000000000000).
-4. Última actividad: Invoke-MgGraphRequest GET beta/reports/servicePrincipalSignInActivities.
-5. Clasificar contra una lista de permisos de alto riesgo (Mail.ReadWrite, Directory.ReadWrite.All, RoleManagement.ReadWrite.Directory, AppRoleAssignment.ReadWrite.All, Sites.FullControl.All, etc.).
-6. Guardar el informe en CSV en un contenedor de blob y enviar a cada owner su lista para justificar o retirar.
-7. Retirada (runbook separado, con aprobación): Remove-MgServicePrincipalAppRoleAssignment y deshabilitar con Update-MgServicePrincipal -AccountEnabled:$false, sin borrar.
-8. Capa de agente: Azure OpenAI traduce cada permiso a un riesgo en lenguaje llano y propone una alternativa (Sites.Selected, RBAC for Applications).
+**Fase 1. Preparación**
+
+1. Completar la plataforma base (Automation Account con identidad administrada, Storage Account y buzón de envío).
+2. Conceder a la identidad administrada, con `New-MgServicePrincipalAppRoleAssignment`, los permisos de lectura `Application.Read.All`, `DelegatedPermissionGrant.Read.All` y `AuditLog.Read.All`.
+3. Crear en la Storage Account el contenedor `informes-permisos` y la tabla `JustificacionesApps`.
+4. Definir con seguridad la lista de permisos de alto riesgo y guardarla como JSON en el contenedor: `Mail.ReadWrite`, `Mail.Send`, `Files.ReadWrite.All`, `Sites.FullControl.All`, `Directory.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `AppRoleAssignment.ReadWrite.All`, `Application.ReadWrite.All`, `User.ReadWrite.All`, entre otros.
+5. Acordar con seguridad el umbral de inactividad (por ejemplo, 90 días) y el plazo de respuesta de los owners.
+
+**Fase 2. Desarrollo del runbook de inventario**
+
+1. Crear el runbook `Get-InformePermisosApps` en PowerShell 7.4 y conectar con `Connect-MgGraph -Identity`.
+2. Leer el service principal de Microsoft Graph y crear un diccionario appRoleId → nombre a partir de su propiedad `appRoles`.
+3. Hacer lo mismo con los service principals de Exchange Online y SharePoint, que también exponen permisos sensibles.
+4. Leer todos los service principals: `Get-MgServicePrincipal -All -Property id,appId,displayName,appOwnerOrganizationId,servicePrincipalType,accountEnabled`.
+5. Para cada uno, leer los permisos de aplicación concedidos con `Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId <id>`.
+6. Leer los permisos delegados con `Get-MgServicePrincipalOauth2PermissionGrant -ServicePrincipalId <id>`, separando los de todo el tenant (`consentType AllPrincipals`) de los de usuarios concretos.
+7. Obtener la última actividad con `Invoke-MgGraphRequest -Method GET -Uri 'https://graph.microsoft.com/beta/reports/servicePrincipalSignInActivities'` y paginar con `@odata.nextLink`.
+8. Obtener los owners de cada app con `Get-MgServicePrincipalOwner`.
+9. Clasificar cada app: alto riesgo y en uso; alto riesgo sin uso; sin uso; sin owner; o sin hallazgos.
+10. Exportar el resultado a CSV y subirlo al contenedor con `Set-AzStorageBlobContent`.
+11. Enviar a cada owner su lista con permisos, última actividad y un enlace para justificar (formulario de Microsoft Forms o lista de SharePoint).
+12. Guardar en la tabla la fecha de envío y la fecha límite de respuesta.
+
+**Fase 3. Runbook de retirada (separado y con aprobación)**
+
+1. Crear una segunda identidad o Automation Account solo para la retirada, con `Application.ReadWrite.All` y `AppRoleAssignment.ReadWrite.All`.
+2. El runbook recibe una lista de apps ya aprobada por el equipo de identidad, nunca la genera solo.
+3. Para cada app: exportar a JSON su configuración y permisos (para poder restaurarlos), quitar permisos de aplicación con `Remove-MgServicePrincipalAppRoleAssignment`, quitar los delegados con `Remove-MgOauth2PermissionGrant` y deshabilitarla con `Update-MgServicePrincipal -ServicePrincipalId <id> -AccountEnabled:$false`.
+4. No borrar ninguna app en esta fase; el borrado se decide a los 90 días si nadie la reclama.
+
+**Fase 4. Pruebas y producción**
+
+1. Ejecutar el inventario y revisar a mano las diez apps de mayor riesgo para validar la clasificación.
+2. Programar el inventario una vez al mes con `New-AzAutomationSchedule`.
+3. Crear un recordatorio a los 15 días para los owners que no han respondido y escalar a su manager a los 30.
+4. Medir cada mes el número de permisos de alto riesgo y de apps sin uso.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Enviar a Azure OpenAI cada permiso con su descripción oficial y pedir una explicación del riesgo en lenguaje llano.
+2. Pedir también una alternativa más acotada (por ejemplo, `Sites.Selected` o RBAC for Applications) e incluirla en el correo al owner.
+3. Para apps de terceros desconocidas, pedir al agente un resumen del editor, la fecha del consentimiento y quién lo dio, leyendo los AuditLogs.
 
 ### A2.4 Qué se necesita
 
@@ -161,13 +235,39 @@ El agente hace el trabajo del revisor concienzudo. Investiga al editor (sitio we
 
 ### A3.3 Pasos para hacerlo realidad
 
-1. Activar el flujo de consentimiento de administrador: Enterprise apps, Consent and permissions, Admin consent settings, o PATCH /policies/adminConsentRequestPolicy con isEnabled y los revisores.
-2. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): ConsentRequest.Read.All y Application.Read.All.
-3. Runbook cada hora: Get-MgIdentityGovernanceAppConsentRequest con filtro userConsentRequests/any(u:u/status eq 'InProgress').
-4. Enriquecer cada solicitud: Get-MgServicePrincipal -Filter "appId eq '...'" para leer verifiedPublisher, appOwnerOrganizationId y fecha de creación; marcar ámbitos de alto riesgo.
-5. Enviar una tarjeta adaptativa al canal de revisores con un flujo de Teams Workflows o una Logic App con webhook.
-6. La aprobación final la hace el revisor en el portal; el runbook vuelve a leer el estado y cierra el seguimiento.
-7. Capa de agente: Azure OpenAI resume qué datos pide la app, quién la publica y si hay alternativa ya aprobada en el tenant.
+**Fase 1. Preparación**
+
+1. En el centro de administración de Entra, ir a Enterprise applications, Consent and permissions, User consent settings, y limitar el consentimiento de usuarios a editores verificados y permisos de bajo impacto.
+2. En Admin consent settings, activar «Users can request admin consent», elegir los revisores (un grupo del equipo de identidad), activar notificaciones y recordatorios y fijar la caducidad de las solicitudes (por ejemplo, 30 días).
+3. Como alternativa por código: `Update-MgPolicyAdminConsentRequestPolicy` con `isEnabled`, `reviewers`, `notifyReviewers`, `remindersEnabled` y `requestDurationInDays`.
+4. Completar la plataforma base y conceder a la identidad administrada `ConsentRequest.Read.All` y `Application.Read.All` con `New-MgServicePrincipalAppRoleAssignment`.
+5. Crear en Teams el canal de revisión y un flujo de Teams Workflows «Publicar en un canal cuando se reciba una solicitud de webhook»; guardar la URL como variable cifrada de Automation.
+
+**Fase 2. Desarrollo del runbook**
+
+1. Crear el runbook `Get-SolicitudesConsentimiento` y conectar con `Connect-MgGraph -Identity`.
+2. Leer las solicitudes pendientes: `Get-MgIdentityGovernanceAppConsentRequest -Filter "userConsentRequests/any(u:u/status eq 'InProgress')" -All`.
+3. Para cada solicitud, leer `appId`, `appDisplayName`, `pendingScopes` y las solicitudes de usuario con `Get-MgIdentityGovernanceAppConsentRequestUserConsentRequest` (quién la pide y con qué justificación).
+4. Buscar la app en el tenant con `Get-MgServicePrincipal -Filter "appId eq '<appId>'"`; si no existe, leer sus datos públicos con `Invoke-MgGraphRequest` sobre `servicePrincipals(appId='<appId>')`.
+5. Anotar `verifiedPublisher`, `publisherName`, `appOwnerOrganizationId` y la URL de la página de inicio.
+6. Clasificar cada ámbito pedido según la lista de permisos de alto riesgo.
+7. Contar cuántos usuarios distintos han pedido la misma app.
+8. Construir una tarjeta adaptativa con: app, editor y si está verificado, permisos pedidos (resaltando los de alto riesgo), número de solicitantes, días de antigüedad y enlace a la solicitud en el portal.
+9. Publicarla en el canal con `Invoke-RestMethod -Method Post -Uri $webhook -Body $json -ContentType 'application/json'`.
+10. Guardar en una tabla el id de la solicitud y la fecha del aviso para recordar a los 3 días si sigue pendiente.
+
+**Fase 3. Pruebas y producción**
+
+1. Con un usuario de prueba, pedir acceso a una app de terceros que requiera consentimiento de administrador.
+2. Ejecutar el runbook y comprobar la tarjeta en Teams.
+3. Aprobar o rechazar desde el portal y comprobar que el siguiente ciclo ya no la muestra.
+4. Programar el runbook cada hora en horario laboral.
+
+**Fase 4. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI los datos de la app y la justificación del usuario, y pedir una recomendación razonada: aprobar, aprobar con permisos reducidos o rechazar.
+2. Pedirle que busque en el inventario de apps del tenant alguna ya aprobada que cubra la misma necesidad.
+3. Añadir la recomendación a la tarjeta, dejando claro que la decisión es del revisor. El agente nunca concede el consentimiento.
 
 ### A3.4 Qué se necesita
 
@@ -229,13 +329,44 @@ El agente explica cada hallazgo en el contexto de esa aplicación concreta, que 
 
 ### A4.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): Application.Read.All.
-2. Runbook semanal: Get-MgApplication -All -Property id,displayName,signInAudience,web,spa,publicClient,requiredResourceAccess,passwordCredentials.
-3. Reglas: redirect URIs con http:// o comodines, dominios que ya no resuelven (Resolve-DnsName, riesgo de subdominio huérfano), implicit grant activo (web.implicitGrantSettings), multitenant sin necesidad, secretos con vigencia de más de 180 días, apps sin owner.
-4. En los service principals: Get-MgServicePrincipal para ver appRoleAssignmentRequired en false en apps con datos sensibles.
-5. Emitir un informe por owner con cada hallazgo y el cambio concreto que debe hacer.
-6. Prevención: definir la política de gestión de apps del tenant (Update-MgPolicyDefaultAppManagementPolicy) para limitar la vida de los secretos o prohibirlos.
-7. Capa de agente: explica cada hallazgo al owner y le guía en el cambio.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Application.Read.All`.
+2. Redactar la lista de reglas de higiene con el equipo de desarrollo y guardarla como JSON en la Storage Account, con gravedad por regla.
+3. Reglas mínimas: redirect URIs con `http://` fuera de `localhost`; redirect URIs con comodín; dominios de redirect que ya no resuelven; flujo implícito activo; app multitenant sin justificación; secretos con vigencia superior a 180 días; app con secretos en lugar de certificados; app sin owner; service principal con `appRoleAssignmentRequired` en false y permisos sensibles.
+
+**Fase 2. Desarrollo del runbook**
+
+1. Crear el runbook `Test-HigieneAppRegistrations` y conectar con `Connect-MgGraph -Identity`.
+2. Leer las apps: `Get-MgApplication -All -Property id,appId,displayName,signInAudience,web,spa,publicClient,passwordCredentials,keyCredentials,requiredResourceAccess`.
+3. Reunir todas las redirect URIs de `web.redirectUris`, `spa.redirectUris` y `publicClient.redirectUris`.
+4. Para cada URI, comprobar el esquema y si contiene comodines.
+5. Extraer el dominio de cada URI y comprobar si resuelve con `Resolve-DnsName -Name <dominio> -ErrorAction SilentlyContinue`; los que no resuelven son candidatos a toma de subdominio.
+6. Para los dominios que resuelven, comprobar si son de la empresa (lista de dominios propios y de proveedores de nube aprobados).
+7. Comprobar `web.implicitGrantSettings.enableAccessTokenIssuance` y `enableIdTokenIssuance`.
+8. Comprobar `signInAudience`; marcar `AzureADMultipleOrgs` y `AzureADandPersonalMicrosoftAccount` si la app no está en la lista de multitenant aprobadas.
+9. Para cada secreto, calcular la vigencia (`endDateTime - startDateTime`) y marcar las superiores a 180 días.
+10. Leer el service principal de cada app y su `appRoleAssignmentRequired`.
+11. Obtener owners con `Get-MgApplicationOwner`.
+12. Generar un informe por owner con cada hallazgo, su gravedad y la corrección exacta (por ejemplo, «quitar la URI http://app.antigua.empresa.com/callback»).
+13. Guardar el informe completo en blob y enviar a cada owner el suyo.
+
+**Fase 3. Prevención**
+
+1. Con licencia de Workload ID Premium, definir la política de gestión de apps del tenant con `Update-MgPolicyDefaultAppManagementPolicy`: vigencia máxima de secretos (por ejemplo, 180 días) o prohibición de secretos en apps nuevas.
+2. Probar la política primero en apps nuevas (`restrictForAppsCreatedAfterDateTime`) y extenderla después.
+3. Restringir quién puede registrar apps: en Entra, User settings, «Users can register applications» en No, y delegar el rol Application Developer a quien lo necesite.
+
+**Fase 4. Pruebas y producción**
+
+1. Crear una app de prueba con una redirect URI http, otra con comodín y el flujo implícito activo, y comprobar que el informe las detecta.
+2. Programar el runbook semanalmente.
+3. Seguir la evolución del número de hallazgos por gravedad.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar cada hallazgo con el contexto de la app (permisos, uso) a Azure OpenAI para que explique el riesgo concreto y los pasos de corrección.
+2. Pedirle que priorice según los permisos de la app: un fallo en una app con acceso al correo va antes que uno en una app de pruebas.
 
 ### A4.4 Qué se necesita
 
@@ -297,12 +428,45 @@ El agente investiga cada alerta antes de que llegue a una persona. Revisa quién
 
 ### A5.3 Pasos para hacerlo realidad
 
-1. Enviar AuditLogs a Log Analytics (Entra, Monitoring, Diagnostic settings).
-2. Consulta KQL sobre AuditLogs con OperationName que contenga "Certificates and secrets management" o "Add service principal credentials", extrayendo actor (InitiatedBy) y app (TargetResources).
-3. Crear una regla de alerta de consulta programada de Azure Monitor cada 5 a 15 minutos, o una regla analítica de Microsoft Sentinel.
-4. Grupo de acciones que llama a una Logic App con identidad administrada: comprueba si el actor es owner de la app (Get-MgApplicationOwner) y qué permisos tiene la app.
-5. Si el actor no es owner o la app tiene permisos de alto riesgo, abrir incidente y avisar al equipo de seguridad en Teams.
-6. Capa de agente: playbook de Sentinel con Security Copilot o Azure OpenAI que redacta el resumen y la recomendación.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base, incluida la configuración de diagnóstico de Entra que envía AuditLogs a Log Analytics.
+2. Crear un grupo de acciones de Azure Monitor (`ag-identidad-seguridad`) con correo al equipo de seguridad y una Logic App como acción.
+3. Crear la Logic App (Consumption) `la-credenciales-apps` con identidad administrada de sistema y concederle `Application.Read.All` y `AuditLog.Read.All` con `New-MgServicePrincipalAppRoleAssignment`.
+
+**Fase 2. Consulta de detección**
+
+1. En Log Analytics, escribir la consulta: tabla `AuditLogs`, filtrar `OperationName` que contenga «Certificates and secrets management» o igual a «Add service principal credentials», y `Result` igual a «success».
+2. Extraer el actor con `InitiatedBy.user.userPrincipalName` o, si es una app, `InitiatedBy.app.displayName`.
+3. Extraer la app afectada con `TargetResources[0].displayName` y su id con `TargetResources[0].id`.
+4. Extraer el `keyId` y el tipo de credencial de `TargetResources[0].modifiedProperties`.
+5. Probar la consulta sobre los últimos 30 días y revisar a mano los resultados para conocer el volumen normal.
+
+**Fase 3. Regla de alerta**
+
+1. Crear una regla de alerta de consulta programada: frecuencia 5 minutos, ventana 10 minutos, umbral mayor que 0, una alerta por fila.
+2. Asociar el grupo de acciones `ag-identidad-seguridad`.
+3. Alternativa con Sentinel: crear una regla analítica programada con la misma consulta, mapear entidades (cuenta, aplicación) y asociar un playbook.
+
+**Fase 4. Enriquecimiento en la Logic App**
+
+1. Desencadenador: «When an HTTP request is received» con el esquema común de alertas de Azure Monitor.
+2. Acción HTTP con autenticación de identidad administrada a `https://graph.microsoft.com/v1.0/applications/<id>/owners` para saber si el actor es owner.
+3. Segunda acción HTTP a `servicePrincipals?$filter=appId eq '<appId>'&$expand=appRoleAssignments` para saber si la app tiene permisos de alto riesgo.
+4. Consultar si existe un ticket de renovación abierto para esa app (API de ITSM) o un aviso reciente de la iniciativa A1 en la tabla `AvisosCredenciales`.
+5. Condición: si el actor es owner y hay aviso o ticket, registrar como renovación legítima y terminar.
+6. Si no, publicar una tarjeta en el canal de seguridad de Teams y abrir incidente con gravedad alta si la app tiene permisos de alto riesgo.
+
+**Fase 5. Pruebas y producción**
+
+1. Añadir un secreto a una app de prueba con una cuenta que no es owner y comprobar que llega la alerta enriquecida.
+2. Repetir con un owner que tiene aviso de caducidad y comprobar que se clasifica como legítima.
+3. Documentar el procedimiento de respuesta: retirar la credencial con `Remove-MgApplicationPassword` o `Remove-MgApplicationKey`, revisar inicios de sesión de la app y rotar secretos.
+
+**Fase 6. Capa de agente (opcional)**
+
+1. Añadir a la Logic App una llamada a Azure OpenAI (o un playbook con Security Copilot) que reciba los datos enriquecidos y clasifique la alerta: renovación legítima, cambio sin proceso o posible compromiso.
+2. Para posible compromiso, preparar las acciones de contención para que un analista las apruebe desde la tarjeta de Teams.
 
 ### A5.4 Qué se necesita
 

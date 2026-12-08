@@ -1,6 +1,6 @@
 # Iniciativas para eliminar el toil en Entra ID
 
-Última actualización: 7 de diciembre de 2026
+Última actualización: 8 de diciembre de 2026
 
 ## Resumen ejecutivo
 
@@ -51,7 +51,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 39. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Medio | Muy alto |
 | 40. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Sin licencia de Entra | Medio | Muy alto |
 
-Cada iniciativa se desarrolla en su categoría con epígrafes numerados (por ejemplo, A1): qué hace y para qué sirve, cómo se podría agentizar, pasos para hacerlo realidad y qué se necesita, seguidos de la ficha completa con problema, solución, permisos, licencias, riesgos y valor. «Free» significa que basta con la edición gratuita de Entra ID.
+Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. «Free» significa que basta con la edición gratuita de Entra ID.
 
 Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 2, la 6 y la 8. Para una primera selección de diez, añadiríamos la 13, la 22, la 26, la 27, la 37 y la 39, que cubren los riesgos más graves con un esfuerzo contenido.
 
@@ -85,6 +85,74 @@ El criterio es sencillo: lo determinista se automatiza; lo que exige interpretar
 - Ningún agente modifica producción sin aprobación humana registrada.
 - Todo envío y toda acción quedan en un registro (Log Analytics) para auditoría.
 - En el entorno híbrido, la fuente de autoridad de los usuarios sincronizados es AD: deshabilitar o cambiar un atributo se hace en AD y Entra Connect lo replica. Desde Graph solo se pueden modificar los objetos nacidos en la nube.
+
+### Plataforma base: pasos comunes
+
+Estos pasos se hacen una sola vez y los reutilizan todas las iniciativas. Cuando una iniciativa dice «reutilizar la plataforma común (sección Plataforma base)», se refiere a esto.
+
+**P1. Grupo de recursos y nomenclatura**
+
+1. Crear el grupo de recursos `rg-identidad-automatizacion` en la región habitual de la organización: `New-AzResourceGroup -Name rg-identidad-automatizacion -Location westeurope`.
+2. Aplicar etiquetas de propietario, centro de coste y entorno, y un bloqueo CanNotDelete (`New-AzResourceLock`).
+
+**P2. Automation Account con identidad administrada**
+
+1. `New-AzAutomationAccount -Name aa-identidad -ResourceGroupName rg-identidad-automatizacion -Location westeurope -AssignSystemIdentity`.
+2. Desactivar el acceso por clave local y, si la red lo exige, configurar acceso privado (Private Endpoint).
+3. Crear un entorno de ejecución PowerShell 7.4 e importar los módulos Microsoft.Graph.Authentication, Microsoft.Graph.Users, Microsoft.Graph.Applications, Microsoft.Graph.Identity.SignIns, Microsoft.Graph.Identity.Governance, Microsoft.Graph.Reports, Az.Accounts y Az.Storage, todos en la misma versión.
+
+**P3. Permisos de Graph para la identidad administrada**
+
+1. Obtener el objectId de la identidad: `(Get-AzAutomationAccount -Name aa-identidad -ResourceGroupName rg-identidad-automatizacion).Identity.PrincipalId`.
+2. Activar por PIM el rol Privileged Role Administrator y conectarse con `Connect-MgGraph -Scopes AppRoleAssignment.ReadWrite.All,Application.Read.All`.
+3. Buscar el service principal de Graph: `Get-MgServicePrincipal -Filter "appId eq '00000003-0000-0000-c000-000000000000'"`.
+4. Para cada permiso que pida la iniciativa, localizar su id en `AppRoles` y concederlo con `New-MgServicePrincipalAppRoleAssignment -ServicePrincipalId {objectId} -PrincipalId {objectId} -ResourceId {idGraph} -AppRoleId {idPermiso}`.
+5. Documentar cada permiso concedido y su motivo en el repositorio, y revisarlos cada trimestre.
+6. Si una iniciativa necesita escribir, valorar una segunda Automation Account (o identidad administrada de usuario) solo para escritura.
+
+**P4. Storage Account**
+
+1. `New-AzStorageAccount` con SKU Standard\_LRS, TLS 1.2 mínimo, acceso público a blobs deshabilitado y acceso por clave compartida deshabilitado.
+2. Activar versionado de blobs y eliminación temporal.
+3. Dar a la identidad administrada los roles Storage Table Data Contributor y Storage Blob Data Contributor con `New-AzRoleAssignment`, con ámbito en la cuenta o, mejor, en cada contenedor.
+
+**P5. Buzón remitente y Mail.Send acotado**
+
+1. Crear un buzón compartido, por ejemplo `avisos-identidad@`, con `New-Mailbox -Shared`.
+2. En Exchange Online, crear el service principal de la identidad: `New-ServicePrincipal -AppId {appId} -ObjectId {objectId}`.
+3. Crear un ámbito que solo incluya ese buzón: `New-ManagementScope -Name AvisosIdentidad -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'avisos-identidad@dominio'"`.
+4. Asignar el rol: `New-ManagementRoleAssignment -App {appId} -Role "Application Mail.Send" -CustomResourceScope AvisosIdentidad`.
+5. Comprobar con `Test-ServicePrincipalAuthorization` que solo puede enviar desde ese buzón.
+
+**P6. Log Analytics y registros de Entra**
+
+1. Crear el workspace `law-identidad` con la retención que pida auditoría.
+2. En Entra, Configuración de diagnóstico: enviar AuditLogs, SignInLogs, NonInteractiveUserSignInLogs, ServicePrincipalSignInLogs, RiskyUsers y UserRiskEvents al workspace (exige P1).
+3. Enviar también los registros de trabajos del Automation Account (JobLogs y JobStreams) al mismo workspace.
+
+**P7. Hybrid Runbook Worker para AD**
+
+1. Elegir un servidor unido al dominio, de nivel 0 o 1 según lo que vaya a tocar, y conectarlo a Azure Arc.
+2. Instalar la extensión Hybrid Worker y añadirlo a un grupo de Hybrid Workers del Automation Account.
+3. Crear una gMSA para ejecutar los runbooks, con permisos delegados solo en las OU necesarias (Delegation of Control), nunca Domain Admins.
+4. Instalar en el servidor los módulos ActiveDirectory y Microsoft.Graph.
+
+**P8. Avisos en Teams**
+
+1. Crear un flujo de Workflows (Power Automate) en el canal del equipo de identidad que reciba tarjetas adaptables por webhook.
+2. Guardar la URL del webhook como variable cifrada del Automation Account o en Key Vault.
+
+**P9. Capa de IA (cuando se llegue a agentizar)**
+
+1. Desplegar Azure OpenAI (o Azure AI Foundry) en la misma región, con un modelo de chat.
+2. Dar a la identidad administrada el rol Cognitive Services OpenAI User y deshabilitar el acceso por clave.
+3. Registrar en Log Analytics cada petición y cada propuesta del agente.
+
+**P10. Operación**
+
+1. Alerta de Azure Monitor cuando un trabajo del Automation Account falle o quede suspendido.
+2. Control de código fuente: conectar el Automation Account a un repositorio Git para que los runbooks se versionen y se revisen por pull request.
+3. Tenant o entorno de pruebas donde probar cada runbook antes de producción.
 
 ## Hoja de ruta y próximos pasos
 

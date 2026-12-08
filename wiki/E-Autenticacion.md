@@ -16,11 +16,44 @@ Es la iniciativa más agentizada. El agente de optimización de Microsoft ya fun
 
 ### E1.3 Pasos para hacerlo realidad
 
-1. Copia: Automation Account (PowerShell 7.4) con identidad administrada de sistema; Get-MgIdentityConditionalAccessPolicy -All exportado con ConvertTo-Json -Depth 10 a un blob con versionado (o a Git).
-2. Alerta: AuditLogs en Log Analytics con OperationName Add, Update o Delete conditional access policy; regla de alerta con el actor y el cambio.
-3. Análisis de huecos: exclusiones amplias, directivas en solo informe más de 30 días, referencias a grupos o usuarios borrados, aplicaciones sin cubrir.
-4. Validación de cambios: herramienta What If del portal antes de publicar.
-5. Capa de agente: activar el agente de optimización de acceso condicional (Security Copilot) en Entra; revisa directivas y propone cambios que un administrador aprueba.
+**Fase 1. Preparar la plataforma**
+
+1. Desplegar o reutilizar la plataforma común (sección Plataforma base): grupo de recursos, Automation Account con identidad administrada y Log Analytics.
+2. Conceder a la identidad administrada Policy.Read.All en Graph con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM).
+3. Crear en la Storage Account un contenedor ca-backup, activar el versionado de blobs y la eliminación temporal (soft delete) de 30 días, y dar a la identidad el rol Storage Blob Data Contributor solo sobre ese contenedor.
+
+**Fase 2. Copia diaria de las directivas**
+
+1. Crear el runbook Backup-CAPolicies: Connect-MgGraph -Identity; Get-MgIdentityConditionalAccessPolicy -All; Get-MgIdentityConditionalAccessNamedLocation -All.
+2. Serializar cada directiva con ConvertTo-Json -Depth 10, un fichero por directiva con su id como nombre, y subirlo con Set-AzStorageBlobContent (contexto con -UseConnectedAccount).
+3. Calcular un hash de cada JSON y compararlo con el del día anterior; si cambia, guardar la diferencia en una tabla de Storage para el informe.
+4. Programar el runbook a diario (02:00) con New-AzAutomationSchedule y Register-AzAutomationScheduledRunbook.
+5. Opcional: en lugar del blob, hacer commit a un repositorio Git privado (Azure DevOps o GitHub) para tener historial legible y revisiones.
+
+**Fase 3. Alerta de cambios en tiempo real**
+
+1. Confirmar que la configuración de diagnóstico de Entra envía AuditLogs al workspace.
+2. Escribir la consulta KQL: AuditLogs | where OperationName in ("Add conditional access policy","Update conditional access policy","Delete conditional access policy") | project TimeGenerated, InitiatedBy, TargetResources.
+3. Crear una regla de alerta de búsqueda de registros cada 5 minutos con un grupo de acciones que notifique por correo y Teams al equipo de identidad.
+4. Añadir en el mensaje quién hizo el cambio, la directiva y un enlace a la versión anterior en el blob.
+
+**Fase 4. Análisis de huecos semanal**
+
+1. Runbook Test-CAGaps que lea las directivas y marque: exclusiones de más de N usuarios o de grupos enteros, directivas en modo solo informe con más de 30 días, referencias a objetos que ya no existen (comprobar con Get-MgDirectoryObjectById) y aplicaciones críticas sin directiva.
+2. Cruzar con SigninLogs para ver inicios de sesión sin ninguna directiva aplicada (conditionalAccessStatus == "notApplied").
+3. Generar un informe HTML y enviarlo por correo al responsable de identidad desde el buzón de la plataforma.
+
+**Fase 5. Gobierno del cambio**
+
+1. Publicar el procedimiento: todo cambio pasa por la herramienta What If del portal y se prueba antes en modo solo informe.
+2. Definir y documentar las cuentas de emergencia excluidas de todas las directivas, con alerta específica si inician sesión.
+3. Probar la restauración: recrear una directiva borrada a partir del JSON con New-MgIdentityConditionalAccessPolicy en el tenant de pruebas.
+
+**Fase 6. Capa de agente**
+
+1. Activar el agente de optimización de acceso condicional de Security Copilot en Entra (exige SCU aprovisionadas).
+2. Limitarlo a proponer: cada recomendación la revisa y aplica un administrador.
+3. Revisar sus propuestas en la reunión semanal de identidad y medir cuántas se aceptan.
 
 ### E1.4 Qué se necesita
 
@@ -81,12 +114,41 @@ El agente personaliza la campaña: adapta el mensaje al perfil (directivo, perso
 
 ### E2.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): AuditLog.Read.All y User.Read.All.
-2. Get-MgReportAuthenticationMethodUserRegistrationDetail -All; quedarse con isMfaRegistered false, usuarios miembros y habilitados.
-3. Activar la campaña de registro nativa (Authentication methods, Registration campaign) con Update-MgPolicyAuthenticationMethodPolicy (registrationEnforcement).
-4. Correo semanal al usuario y, a las dos semanas, a su responsable.
-5. Directiva de acceso condicional para registrar información de seguridad solo desde ubicaciones de confianza o con Temporary Access Pass.
-6. Capa de agente: atiende dudas de registro por Teams.
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada AuditLog.Read.All, User.Read.All y, si se automatiza la campaña, Policy.ReadWrite.AuthenticationMethod, con New-MgServicePrincipalAppRoleAssignment (Privileged Role Administrator activado por PIM).
+3. Habilitar Mail.Send acotado al buzón compartido de la plataforma mediante RBAC for Applications en Exchange Online.
+
+**Fase 2. Inventario de usuarios sin MFA**
+
+1. Runbook Get-MfaGaps: Get-MgReportAuthenticationMethodUserRegistrationDetail -All.
+2. Filtrar isMfaRegistered -eq $false, userType Member y cuentas habilitadas (cruzar con Get-MgUser -Property accountEnabled,manager).
+3. Excluir cuentas de servicio y de emergencia mediante un grupo de exclusión documentado.
+4. Guardar el resultado en una tabla de Storage con la fecha del primer aviso de cada usuario.
+
+**Fase 3. Campaña de registro nativa**
+
+1. Activar Registration campaign en Authentication methods con Update-MgPolicyAuthenticationMethodPolicy (registrationEnforcement.authenticationMethodsRegistrationCampaign, estado enabled, método Microsoft Authenticator).
+2. Dirigirla a un grupo de usuarios sin MFA, con un número limitado de aplazamientos (snoozeDurationInDays).
+3. Crear la directiva de acceso condicional que exige ubicación de confianza o Temporary Access Pass para la acción Registrar información de seguridad.
+
+**Fase 4. Avisos escalonados**
+
+1. Semana 1: correo al usuario con la guía de registro (Send-MgUserMail desde el buzón compartido).
+2. Semana 3: correo al usuario con copia a su responsable.
+3. Semana 5: aviso al equipo de identidad con la lista de pendientes para decidir el bloqueo.
+4. Programar el runbook cada lunes y registrar cada aviso enviado.
+
+**Fase 5. Medición**
+
+1. Panel en Log Analytics o Power BI con el porcentaje de usuarios con MFA por departamento y semana.
+2. Objetivo y fecha de cierre acordados con la dirección.
+
+**Fase 6. Capa de agente**
+
+1. Agente de Copilot Studio en Teams que responde dudas de registro con la guía interna como fuente.
+2. Si el usuario no puede registrarse, el agente abre un ticket o propone un Temporary Access Pass siguiendo el procedimiento de la iniciativa E5.
 
 ### E2.4 Qué se necesita
 
@@ -146,11 +208,35 @@ El agente planifica las oleadas eligiendo primero los colectivos con mayor riesg
 
 ### E3.3 Pasos para hacerlo realidad
 
-1. Habilitar passkeys (FIDO2), incluidas las de Microsoft Authenticator, en la directiva de métodos de autenticación para un grupo piloto.
-2. Informe de usuarios con SMS o llamada: Get-MgReportAuthenticationMethodUserRegistrationDetail, campo methodsRegistered.
-3. Oleadas por grupos (piloto, ola 1, ola 2); añadir miembros con New-MgGroupMember.
-4. Campaña de registro dirigida a cada ola y directiva de acceso condicional con fuerza de autenticación resistente a phishing.
-5. Quitar SMS y llamada a los grupos migrados (excluirlos en la configuración del método) y medir la evolución semanal.
+**Fase 1. Preparar la directiva de métodos**
+
+1. En Authentication methods, habilitar Passkey (FIDO2) para un grupo piloto, permitiendo passkeys en Microsoft Authenticator y, si se usan llaves físicas, restringir por AAGUID.
+2. Activar la atestación si la organización exige modelos concretos de llave.
+3. Comprobar que Microsoft Authenticator está en versión compatible en los dispositivos gestionados (Intune).
+
+**Fase 2. Línea base**
+
+1. Runbook Get-WeakMethods: Get-MgReportAuthenticationMethodUserRegistrationDetail -All y leer methodsRegistered.
+2. Contar usuarios con solo SMS o llamada, con Authenticator y con passkey; guardar la foto semanal en una tabla de Storage.
+3. Identificar primero a los administradores y a los usuarios de alto riesgo para la primera ola.
+
+**Fase 3. Despliegue por oleadas**
+
+1. Crear los grupos Passkey-Piloto, Passkey-Ola1 y Passkey-Ola2.
+2. Añadir miembros con New-MgGroupMember a partir del inventario (piloto con TI, ola 1 con administradores, ola 2 con el resto).
+3. Dirigir la campaña de registro a cada grupo con passkey como método solicitado.
+4. Crear una fuerza de autenticación personalizada resistente a phishing y una directiva de acceso condicional que la exija primero en modo solo informe y después activa.
+
+**Fase 4. Retirada de métodos débiles**
+
+1. Cuando una ola tenga más del 95 % registrado, excluir su grupo de los métodos SMS y llamada de voz en la directiva de métodos.
+2. Avisar con dos semanas de antelación por correo a los afectados que aún no tengan passkey.
+3. Revisar las peticiones al soporte tras cada retirada.
+
+**Fase 5. Medición y capa de agente**
+
+1. Informe semanal de evolución enviado al responsable de identidad.
+2. Agente que detecta usuarios atascados (campaña aplazada varias veces) y les envía instrucciones personalizadas o propone una sesión con soporte.
 
 ### E3.4 Qué se necesita
 
@@ -210,10 +296,32 @@ El agente cruza las direcciones IP de los inicios de sesión con información p�
 
 ### E4.3 Pasos para hacerlo realidad
 
-1. Fuente de verdad: IPAM o un CSV en Git con las IP de salida de cada sede.
-2. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Get-MgIdentityConditionalAccessNamedLocation y comparar ipRanges con la fuente de verdad.
-3. Detectar rangos de confianza demasiado amplios (/8, /16), ubicaciones que ninguna directiva usa e IP de sedes que aparecen en SigninLogs y no están dadas de alta.
-4. Proponer el cambio como pull request; al aprobarlo, aplicarlo con Update-MgIdentityConditionalAccessNamedLocation.
+**Fase 1. Fuente de verdad**
+
+1. Acordar con redes la fuente de las IP de salida de cada sede: IPAM o un CSV en un repositorio Git (sede, rango CIDR, responsable, fecha).
+2. Proteger la rama principal del repositorio y exigir revisión de redes en cada cambio.
+
+**Fase 2. Comparación diaria**
+
+1. Conceder Policy.Read.All a la identidad administrada (sección Plataforma base).
+2. Runbook Test-NamedLocations: Get-MgIdentityConditionalAccessNamedLocation -All y leer ipRanges de cada ubicación de tipo IP.
+3. Comparar con la fuente de verdad: rangos que faltan, rangos que sobran y rangos marcados como de confianza.
+4. Marcar rangos demasiado amplios (prefijo /16 o menor) y ubicaciones que ninguna directiva usa (cruzar con Get-MgIdentityConditionalAccessPolicy).
+
+**Fase 3. Detección de IP no registradas**
+
+1. Consulta KQL en SigninLogs: IP de inicios de sesión correctos de usuarios de una sede, con alto volumen, que no están en ninguna ubicación con nombre.
+2. Incluirlas en el informe como candidatas a alta, para que redes confirme.
+
+**Fase 4. Cambio controlado**
+
+1. El runbook genera un pull request en el repositorio con la propuesta de cambio.
+2. Al aprobarse, un segundo runbook con Policy.ReadWrite.ConditionalAccess aplica el cambio con Update-MgIdentityConditionalAccessNamedLocation.
+3. Guardar copia previa en el blob de la iniciativa E1 y registrar el cambio.
+
+**Fase 5. Capa de agente**
+
+1. El agente resume cada propuesta en lenguaje claro (qué cambia, por qué y qué directivas afecta) para que el aprobador decida rápido.
 
 ### E4.4 Qué se necesita
 
@@ -273,11 +381,36 @@ El agente atiende la solicitud por chat o por teléfono, guía la verificación 
 
 ### E5.3 Pasos para hacerlo realidad
 
-1. Habilitar Temporary Access Pass en la directiva de métodos (vida corta, un solo uso).
-2. Verificación de identidad: Microsoft Entra Verified ID con Face Check, o aprobación del responsable por Teams.
-3. Agente de Copilot Studio para soporte: recoge la petición, lanza la verificación y, si es correcta, llama al runbook.
-4. Runbook: Get-MgUserAuthenticationMethod; borrar los métodos perdidos (por ejemplo, Remove-MgUserAuthenticationMicrosoftAuthenticatorMethod); crear TAP con New-MgUserAuthenticationTemporaryAccessPassMethod (LifetimeInMinutes 60, IsUsableOnce).
-5. Entregar el TAP por canal seguro y registrar todo; excluir administradores, que siguen un proceso manual.
+**Fase 1. Preparar los métodos**
+
+1. Habilitar Temporary Access Pass en la directiva de métodos: vida por defecto de 60 minutos, máximo de 8 horas y uso único.
+2. Conceder a la identidad administrada UserAuthenticationMethod.ReadWrite.All con New-MgServicePrincipalAppRoleAssignment.
+3. Crear el grupo de exclusión con administradores y cuentas privilegiadas: para ellos el proceso sigue siendo manual.
+
+**Fase 2. Verificación de identidad**
+
+1. Configurar Microsoft Entra Verified ID con Face Check, o bien un flujo de aprobación del responsable por Teams (Power Automate con aprobaciones).
+2. Definir qué evidencia queda registrada: resultado de la verificación, aprobador y hora.
+
+**Fase 3. Runbook de restablecimiento**
+
+1. Runbook Reset-UserMfa con parámetros UserId y TicketId.
+2. Comprobar que el usuario no está en el grupo de exclusión; si lo está, parar y avisar.
+3. Get-MgUserAuthenticationMethod para listar los métodos actuales y guardarlos en el registro.
+4. Borrar solo los métodos perdidos, por ejemplo con Remove-MgUserAuthenticationMicrosoftAuthenticatorMethod o Remove-MgUserAuthenticationPhoneMethod.
+5. Crear el TAP con New-MgUserAuthenticationTemporaryAccessPassMethod (LifetimeInMinutes 60, IsUsableOnce $true).
+6. Revocar las sesiones con Revoke-MgUserSignInSession.
+
+**Fase 4. Entrega y registro**
+
+1. Entregar el TAP por un canal seguro (al responsable verificado o en el puesto de soporte), nunca por el mismo canal que lo pidió.
+2. Registrar todo en el ticket y en Log Analytics.
+3. Alerta si un mismo usuario pide más de dos restablecimientos en 30 días.
+
+**Fase 5. Capa de agente**
+
+1. Agente de Copilot Studio para soporte: recoge la petición, lanza la verificación de identidad y, si es correcta, llama al runbook mediante un webhook o un flujo de Power Automate.
+2. Pruebas en el tenant de pruebas con usuarios ficticios antes de abrirlo a todos.
 
 ### E5.4 Qué se necesita
 

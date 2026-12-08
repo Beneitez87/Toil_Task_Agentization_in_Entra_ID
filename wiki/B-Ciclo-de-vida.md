@@ -16,19 +16,53 @@ Un agente puede ir más allá de la fecha de inactividad y valorar cada caso com
 
 ### B1.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): User.Read.All y AuditLog.Read.All.
-2. Get-MgUser -All -Property id,userPrincipalName,userType,accountEnabled,createdDateTime,signInActivity,onPremisesSyncEnabled,externalUserState.
-3. Inactivos: signInActivity.lastSuccessfulSignInDateTime de más de 90 días; excluir cuentas creadas hace menos de 30 días, cuentas de emergencia y cuentas de servicio (grupo de exclusión).
-4. Invitados: además, externalUserState PendingAcceptance con más de 30 días.
-5. Cuentas solo de nube: Update-MgUser -AccountEnabled:$false. Cuentas sincronizadas: Disable-ADAccount en el Hybrid Runbook Worker, porque AD es la fuente de autoridad.
-6. Guardar fecha de deshabilitación en Table; a los 30 días, borrar invitados con Remove-MgUser (quedan 30 días en papelera).
-7. Alternativa nativa: revisiones de acceso de invitados inactivos (ID Governance).
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `User.Read.All`, `AuditLog.Read.All` y `User.EnableDisableAccount.All` con `New-MgServicePrincipalAppRoleAssignment`.
+2. Si hay cuentas sincronizadas, preparar el Hybrid Runbook Worker con una cuenta (preferiblemente gMSA) que tenga delegado en las OU de usuarios solo el permiso de escribir `userAccountControl` (deshabilitar) y mover objetos a la OU de inactivos.
+3. Crear en AD la OU `Usuarios-Inactivos` y en Entra el grupo de exclusión `EXC-Inactividad` (cuentas de emergencia, de servicio, bajas largas pactadas con RR. HH.).
+4. Acordar con RR. HH. y seguridad los umbrales: 90 días para empleados, 60 para invitados, 30 para invitaciones no aceptadas.
+5. Crear la tabla `CuentasInactivas` en la Storage Account.
+
+**Fase 2. Desarrollo del runbook de detección**
+
+1. Crear el runbook `Get-CuentasInactivas` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los usuarios: `Get-MgUser -All -Property id,userPrincipalName,displayName,userType,accountEnabled,createdDateTime,signInActivity,onPremisesSyncEnabled,externalUserState,externalUserStateChangeDateTime`.
+3. Leer los miembros del grupo de exclusión con `Get-MgGroupMember -GroupId <id> -All` y descartarlos.
+4. Descartar cuentas creadas hace menos de 30 días.
+5. Para cada usuario, tomar `signInActivity.lastSuccessfulSignInDateTime`; si está vacío, usar `createdDateTime`.
+6. Marcar como inactivos los empleados por encima de 90 días y los invitados por encima de 60.
+7. Marcar las invitaciones con `externalUserState` igual a `PendingAcceptance` y más de 30 días desde `externalUserStateChangeDateTime`.
+8. Para cada inactivo, leer su manager (`Get-MgUserManager`) o, si es invitado, su patrocinador (`Get-MgUserSponsor`).
+9. Exportar la lista a CSV en blob y escribir cada cuenta en la tabla con estado `Detectada` y fecha.
+10. Enviar a cada manager o patrocinador la lista de sus cuentas inactivas con un plazo de 14 días para justificar.
+
+**Fase 3. Runbook de acción**
+
+1. Crear el runbook `Disable-CuentasInactivas`, que lee de la tabla solo las cuentas `Detectada` con plazo vencido y sin justificación.
+2. Cuentas solo de nube: `Update-MgUser -UserId <id> -AccountEnabled:$false` y `Revoke-MgUserSignInSession -UserId <id>`.
+3. Cuentas sincronizadas: lanzar en el Hybrid Worker `Disable-ADAccount -Identity <samAccountName>`, `Set-ADUser -Description "Deshabilitada por inactividad <fecha>"` y `Move-ADObject` a `Usuarios-Inactivos`.
+4. Actualizar la tabla a estado `Deshabilitada` con fecha.
+5. A los 30 días, borrar los invitados deshabilitados con `Remove-MgUser` (quedan 30 días en la papelera) y cambiar su estado a `Borrada`.
+6. Los empleados deshabilitados siguen el proceso de bajas de RR. HH., nunca se borran desde aquí.
+
+**Fase 4. Pruebas y producción**
+
+1. Ejecutar la detección en solo lectura y revisar la lista con RR. HH. antes de activar la acción.
+2. Probar la acción con dos cuentas de prueba, una de nube y una sincronizada.
+3. Programar la detección cada lunes y la acción cada día a las 06:00.
+4. Medir cada mes el número de cuentas inactivas y de invitados.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Antes de deshabilitar, pasar a Azure OpenAI los datos de la cuenta (último acceso, grupos, apps asignadas, si es owner de algo) para que detecte casos especiales: cuentas de servicio mal clasificadas, bajas largas o owners de aplicaciones críticas.
+2. Incluir esa valoración en el correo al manager para que decida con contexto.
 
 ### B1.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: User.Read.All, AuditLog.Read.All, User.EnableDisableAccount.All; User.ReadWrite.All solo para borrar invitados.
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (deshabilitar cuentas en AD).
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias.
 - Storage Account con Table para el estado.
 - Licencia: P1 (signInActivity).
 
@@ -87,17 +121,53 @@ La mayor parte del flujo es automatización pura y conviene que lo sea, porque l
 
 ### B2.3 Pasos para hacerlo realidad
 
-1. Fuente del evento: fecha de baja en el atributo employeeLeaveDateTime (escrito por el aprovisionamiento de RR. HH.) o un webhook de la herramienta de RR. HH.
-2. Opción nativa: Lifecycle Workflows con la plantilla de bajas, disparada por employeeLeaveDateTime.
-3. En AD (Hybrid Runbook Worker): Disable-ADAccount, Set-ADAccountPassword con contraseña aleatoria, Move-ADObject a la OU de bajas, quitar grupos con Remove-ADGroupMember.
-4. En la nube, sin esperar a la sincronización: Revoke-MgUserSignInSession, quitar roles de Entra, quitar métodos de autenticación y licencias directas (Set-MgUserLicense -RemoveLicenses).
-5. Exchange Online (Connect-ExchangeOnline -ManagedIdentity): Set-Mailbox -Type Shared y delegar al responsable; OneDrive: dar acceso al responsable.
-6. Forzar la sincronización con Start-ADSyncSyncCycle -PolicyType Delta en el servidor de Entra Connect.
-7. Registrar cada paso en Log Analytics o Table y enviar el resumen al responsable y a RR. HH.
+**Fase 1. Preparación**
+
+1. Acordar con RR. HH. el disparador: fecha de baja en la herramienta de RR. HH. y cómo llega a AD (atributo `employeeLeaveDateTime` o un campo propio sincronizado como extensión).
+2. Redactar la lista de comprobación de bajas con todos los sistemas implicados: AD, Entra, Exchange, OneDrive, Teams, licencias, roles, dispositivos, apps con cuentas propias.
+3. Completar la plataforma base: Automation Account, Hybrid Runbook Worker y Storage Account.
+4. Conceder a la identidad administrada: `User.ReadWrite.All`, `User.RevokeSessions.All`, `GroupMember.ReadWrite.All`, `RoleManagement.ReadWrite.Directory` y `UserAuthenticationMethod.ReadWrite.All`.
+5. Para Exchange Online: conceder el permiso de aplicación `Exchange.ManageAsApp` (API Office 365 Exchange Online) a la identidad administrada y asignarle en Entra el rol Exchange Recipient Administrator.
+6. En AD, delegar a la cuenta del Hybrid Worker en las OU de usuarios: deshabilitar cuentas, restablecer contraseñas, modificar la pertenencia a grupos y mover objetos.
+7. Crear la OU `Usuarios-Bajas` y la tabla `Bajas` en la Storage Account.
+
+**Fase 2. Runbook de bajas (orquestador)**
+
+1. Crear el runbook `Invoke-BajaEmpleado` con parámetros `UserPrincipalName`, `FechaBaja` y `Responsable`.
+2. Paso 1, en la nube y de inmediato: `Revoke-MgUserSignInSession -UserId <upn>` para invalidar los tokens de actualización.
+3. Paso 2, en AD (en el Hybrid Worker): `Disable-ADAccount`, `Set-ADAccountPassword -Reset` con una contraseña aleatoria larga, y guardar en la tabla la lista de grupos con `Get-ADPrincipalGroupMembership` antes de quitarlos.
+4. Paso 3: quitar los grupos de AD con `Remove-ADGroupMember` (salvo Domain Users) y mover la cuenta con `Move-ADObject` a `Usuarios-Bajas`.
+5. Paso 4: forzar la sincronización con `Start-ADSyncSyncCycle -PolicyType Delta` en el servidor de Entra Connect.
+6. Paso 5, en Entra: quitar los grupos solo de nube con `Remove-MgGroupMemberByRef`.
+7. Paso 6: listar y quitar roles de Entra con `Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '<id>'"` y `Remove-MgRoleManagementDirectoryRoleAssignment`; cancelar también las elegibilidades de PIM.
+8. Paso 7: borrar los métodos de autenticación (Authenticator, teléfono, FIDO2) con los cmdlets `Remove-MgUserAuthentication*Method`.
+9. Paso 8, Exchange: `Connect-ExchangeOnline -ManagedIdentity -Organization <tenant>.onmicrosoft.com`, `Set-Mailbox -Identity <upn> -Type Shared`, `Add-MailboxPermission -User <responsable> -AccessRights FullAccess` y respuesta automática con `Set-MailboxAutoReplyConfiguration`.
+10. Paso 9, OneDrive: dar acceso al responsable con `Set-SPOUser -Site <url OneDrive> -LoginName <responsable> -IsSiteCollectionAdmin $true` (módulo SharePoint Online con un certificado, o la API de Graph).
+11. Paso 10: quitar licencias directas con `Set-MgUserLicense -RemoveLicenses`, una vez convertido el buzón (las de grupo caen al salir de los grupos).
+12. Paso 11: dispositivos del usuario (`Get-MgUserOwnedDevice`); para los corporativos, abrir tarea de retirada o borrado remoto en Intune.
+13. Registrar cada paso con su resultado en la tabla `Bajas` y, si alguno falla, seguir con los demás y marcar la baja como incompleta.
+14. Enviar al responsable y a RR. HH. un resumen con lo hecho y lo pendiente.
+
+**Fase 3. Disparador**
+
+1. Opción nativa: Lifecycle Workflows, plantilla «Offboard an employee», con desencadenador `employeeLeaveDateTime` y tareas nativas (deshabilitar, quitar grupos, quitar licencias); añadir el runbook como extensión personalizada (Logic App) para lo que no cubren.
+2. Opción sin ID Governance: runbook diario que busca en AD con `Get-ADUser -Filter` las cuentas cuya fecha de baja es hoy y llama al orquestador.
+3. Bajas urgentes (despido): un formulario o botón en Teams que llama al runbook por webhook con aprobación de RR. HH.
+
+**Fase 4. Pruebas y producción**
+
+1. Probar con una cuenta de prueba completa (buzón, OneDrive, grupos, rol, dispositivo).
+2. Verificar a los 5 minutos que la cuenta no puede iniciar sesión en ningún servicio.
+3. Documentar la reversión: reactivar en AD, restaurar grupos desde la tabla y reconvertir el buzón.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Antes de ejecutar, pedir a Azure OpenAI un análisis de lo que la persona deja: apps de las que es owner, grupos y equipos que administra, buzones compartidos, flujos de Power Automate.
+2. Incluir en el resumen al responsable una lista de traspasos sugeridos para cada elemento.
 
 ### B2.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema y Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias.
+- Automation Account con identidad administrada y Hybrid Runbook Worker con permisos delegados en las OU necesarias.
 - Graph: User.ReadWrite.All, User.RevokeSessions.All, GroupMember.ReadWrite.All, RoleManagement.ReadWrite.Directory, UserAuthenticationMethod.ReadWrite.All.
 - Exchange Online: permiso Exchange.ManageAsApp y rol Exchange Recipient Administrator para la identidad administrada.
 - Storage Account o Log Analytics para la trazabilidad.
@@ -159,12 +229,43 @@ El agente ayuda donde la información de RR. HH. es incompleta o ambigua. Si el 
 
 ### B3.3 Pasos para hacerlo realidad
 
-1. Definir la fuente de autoridad: aprovisionamiento entrante desde RR. HH. (conector de Workday o SuccessFactors) o aprovisionamiento entrante por API (POST /servicePrincipals/{id}/synchronization/jobs/{jobId}/bulkUpload con carga SCIM).
-2. Instalar el agente de aprovisionamiento de Entra en un servidor para crear la cuenta en AD, en la OU que toque.
-3. Mapear atributos: employeeId, department, jobTitle, manager, employeeHireDate, usageLocation.
-4. Grupos dinámicos por departamento y puesto para licencias y accesos base.
-5. Lifecycle Workflows (plantilla de incorporación): generar un Temporary Access Pass y enviarlo al responsable antes del primer día.
-6. Correo de bienvenida y aviso al responsable con lo que se ha creado.
+**Fase 1. Diseño**
+
+1. Acordar con RR. HH. qué sistema es la fuente de autoridad y qué datos envía: employeeId, nombre, apellidos, departamento, puesto, manager (su employeeId), centro, fecha de incorporación y tipo de contrato.
+2. Definir la regla de nombres: formato de `sAMAccountName`, UPN y correo, y cómo resolver duplicados (por ejemplo, añadir la inicial del segundo apellido).
+3. Definir la OU destino según el centro o el tipo de contrato.
+4. Definir la matriz de accesos base por departamento y puesto (grupos de licencias, grupos de seguridad, listas de distribución).
+
+**Fase 2. Aprovisionamiento entrante**
+
+1. Si RR. HH. es Workday o SuccessFactors: en Entra, Enterprise applications, añadir la app de aprovisionamiento a AD correspondiente.
+2. Si no: crear la app «API-driven provisioning to on-premises Active Directory» desde la galería.
+3. Instalar el agente de aprovisionamiento de Entra en dos servidores Windows unidos al dominio (alta disponibilidad) y registrarlo con una cuenta Hybrid Identity Administrator; elegir la gMSA que crea el asistente.
+4. Dar a la gMSA del agente permisos de creación de usuarios en las OU destino.
+5. En la app, configurar la conexión al dominio y las OU, y los mapeos: `employeeId` como atributo de coincidencia, `givenName`, `sn`, `department`, `title`, `manager` (por referencia), `employeeHireDate`, `company`, `physicalDeliveryOfficeName`.
+6. Crear expresiones para el `sAMAccountName` y el UPN con las funciones `SelectUniqueValue`, `NormalizeDiacritics`, `Replace` y `Join`.
+7. Definir el `parentDistinguishedName` con `Switch` según el centro.
+8. Para la opción por API: registrar una app o identidad administrada con `SynchronizationData-User.Upload`, y que el proceso de RR. HH. (o un runbook que lea un CSV) envíe la carga SCIM a `POST /servicePrincipals/{id}/synchronization/jobs/{jobId}/bulkUpload`.
+9. Probar con «Provision on demand» para un usuario de prueba y revisar los registros de aprovisionamiento.
+
+**Fase 3. Accesos de día uno**
+
+1. Crear grupos dinámicos en Entra por departamento (`user.department -eq "Finanzas"`) y asignarles licencias y apps.
+2. Para accesos en AD, crear grupos que el runbook de altas rellene según la matriz.
+3. Activar Lifecycle Workflows, plantilla «Onboard pre-hire employee»: tarea «Generate Temporary Access Pass and send via email to user's manager» unos días antes de `employeeHireDate`.
+4. Plantilla «Onboard new hire employee» el día de entrada: correo de bienvenida y añadir a grupos.
+5. Habilitar Temporary Access Pass en la política de métodos de autenticación (vida 8 horas, un uso) y una directiva de acceso condicional que permita registrar métodos con TAP.
+
+**Fase 4. Pruebas y producción**
+
+1. Dar de alta tres personas ficticias de departamentos distintos y verificar cuenta, OU, grupos, licencia, buzón y TAP al responsable.
+2. Revisar el informe de aprovisionamiento y corregir los mapeos.
+3. Pasar a producción por fases: primero un centro, luego todos.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Agente en Teams para el responsable: responde qué accesos tendrá la nueva persona, cuándo estará lista la cuenta y cómo pedir accesos extra.
+2. El agente compara la matriz de accesos con lo que tienen otros del mismo puesto y propone ajustes a la matriz.
 
 ### B3.4 Qué se necesita
 
@@ -229,19 +330,54 @@ El agente interpreta el cambio, que no siempre es obvio. Distingue entre un asce
 
 ### B4.3 Pasos para hacerlo realidad
 
-1. Automation Account (PowerShell 7.4) con identidad administrada de sistema; Conceder los permisos de Graph a la identidad administrada con New-MgServicePrincipalAppRoleAssignment (lo hace un Privileged Role Administrator activado por PIM): User.Read.All y GroupMember.ReadWrite.All.
-2. Detectar cambios con delta query: GET /users/delta?$select=department,jobTitle,manager, guardando el deltaLink en una Table.
-3. Comparar valor anterior y nuevo; los grupos dinámicos se recalculan solos, el trabajo está en los grupos estáticos y las apps.
-4. Mantener una matriz puesto a grupos y apps (Table o lista de SharePoint) para calcular qué accesos sobran.
-5. Enviar al nuevo responsable la lista de accesos heredados para confirmar o retirar; retirar a los 30 días los no confirmados con Remove-MgGroupMemberByRef.
-6. Opción nativa: Lifecycle Workflows de cambio de puesto y paquetes de acceso con caducidad.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `User.Read.All` y `GroupMember.ReadWrite.All`.
+2. Construir la matriz puesto a accesos: una tabla de Azure Storage (o lista de SharePoint) con departamento, puesto y los grupos y apps que corresponden.
+3. Marcar qué grupos son «de puesto» (se retiran al cambiar) y cuáles son personales o de proyecto (no se tocan).
+4. Si hay grupos en AD, preparar el Hybrid Runbook Worker con permiso de modificar la pertenencia de esos grupos.
+
+**Fase 2. Detección de cambios**
+
+1. Crear el runbook `Get-CambiosPuesto` y conectar con `Connect-MgGraph -Identity`.
+2. Primera ejecución: `Invoke-MgGraphRequest GET 'https://graph.microsoft.com/v1.0/users/delta?$select=id,userPrincipalName,department,jobTitle,manager'`, recorrer todas las páginas y guardar el `@odata.deltaLink` en la tabla.
+3. Guardar también una foto inicial de departamento y puesto de cada usuario.
+4. Ejecuciones siguientes: llamar al `deltaLink` guardado; solo devuelve los usuarios que han cambiado.
+5. Comparar con la foto: si cambia `department` o `jobTitle`, registrar un cambio de puesto con valores anterior y nuevo.
+6. Actualizar la foto y el `deltaLink`.
+
+**Fase 3. Cálculo y propuesta**
+
+1. Calcular los grupos de puesto del rol anterior y los del rol nuevo con la matriz.
+2. Leer los grupos actuales con `Get-MgUserMemberOf -UserId <id> -All`.
+3. Accesos a quitar: grupos de puesto del rol anterior que no están en el nuevo. Accesos a añadir: los del rol nuevo que no tiene.
+4. Añadir de inmediato los nuevos con `New-MgGroupMember` (o `Add-ADGroupMember` en AD).
+5. Enviar al nuevo responsable una tarjeta con los accesos heredados para que confirme cuáles mantener durante la transición.
+6. Guardar en la tabla la fecha límite (30 días).
+
+**Fase 4. Retirada**
+
+1. Runbook diario que, a la fecha límite, quita los accesos no confirmados con `Remove-MgGroupMemberByRef` o `Remove-ADGroupMember`.
+2. Registrar cada retirada y avisar a la persona y a su responsable.
+3. Opción nativa con ID Governance: Lifecycle Workflows con plantilla de cambio de puesto (desencadenador por cambio de atributo) y paquetes de acceso con caducidad.
+
+**Fase 5. Pruebas y producción**
+
+1. Cambiar el departamento de un usuario de prueba en AD y comprobar la detección tras la sincronización.
+2. Verificar la tarjeta al responsable y la retirada a la fecha límite (acortada para la prueba).
+3. Programar la detección cada hora y la retirada cada día.
+
+**Fase 6. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI los accesos actuales de la persona y los de sus nuevos compañeros de puesto, para que proponga qué mantener, qué quitar y qué falta.
+2. Usar la misma comparación para proponer actualizaciones de la matriz cuando muchos del mismo puesto tienen un acceso que la matriz no recoge.
 
 ### B4.4 Qué se necesita
 
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Automation Account con identidad administrada.
 - Graph: User.Read.All, GroupMember.ReadWrite.All.
 - Storage Account (Table) para deltaLink y matriz de accesos.
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias si los grupos están en AD.
+- Hybrid Runbook Worker si los grupos están en AD.
 - Licencia: P1; Microsoft Entra ID Governance para los flujos de cambio de puesto.
 
 ### B4.5 Problema
@@ -298,16 +434,45 @@ El agente hace de documentalista paciente. Propone el valor correcto para cada a
 
 ### B5.3 Pasos para hacerlo realidad
 
-1. En el Hybrid Runbook Worker: Get-ADUser -Filter * -Properties department,title,manager,employeeID,mail,proxyAddresses,userPrincipalName.
-2. Reglas: manager vacío o deshabilitado, departamento fuera del catálogo, employeeID duplicado, sufijo UPN no verificado en Entra, mail que no coincide con proxyAddresses.
-3. En Entra: Get-MgUser -All -Property onPremisesProvisioningErrors y filtrar en el script los que tienen errores.
-4. Publicar el informe en blob y enviarlo a RR. HH. y a cada responsable de datos; la corrección se hace en AD.
-5. Capa de agente: propone el valor correcto cruzando con los datos de RR. HH. y redacta la petición de cambio.
+**Fase 1. Preparación**
+
+1. Completar la plataforma base con Hybrid Runbook Worker (la lectura de AD no necesita permisos especiales) y conceder a la identidad administrada `User.Read.All` y `Domain.Read.All`.
+2. Pedir a RR. HH. el catálogo oficial de departamentos, puestos y centros, y guardarlo como JSON en la Storage Account.
+3. Acordar con RR. HH. quién corrige cada atributo y en qué sistema (casi siempre en el de RR. HH. o en AD, nunca en Entra para cuentas sincronizadas).
+
+**Fase 2. Runbook en AD**
+
+1. Crear el runbook `Test-CalidadDatosAD` para ejecutarse en el Hybrid Worker.
+2. Leer los usuarios activos: `Get-ADUser -Filter 'Enabled -eq $true' -SearchBase <OU usuarios> -Properties department,title,manager,employeeID,mail,proxyAddresses,userPrincipalName,company,physicalDeliveryOfficeName`.
+3. Regla 1: manager vacío.
+4. Regla 2: manager deshabilitado (comprobar con `Get-ADUser <manager> -Properties Enabled`).
+5. Regla 3: departamento, puesto o centro fuera del catálogo.
+6. Regla 4: `employeeID` vacío o duplicado (agrupar con `Group-Object employeeID`).
+7. Regla 5: sufijo del UPN que no está entre los dominios verificados de Entra (`Get-MgDomain` desde la parte de nube).
+8. Regla 6: `mail` que no aparece como `SMTP:` principal en `proxyAddresses`.
+9. Regla 7: bucles de manager (A es manager de B y B de A).
+
+**Fase 3. Comprobaciones en Entra**
+
+1. `Get-MgUser -All -Property id,userPrincipalName,onPremisesProvisioningErrors,onPremisesSyncEnabled` y filtrar los que tienen errores de aprovisionamiento.
+2. Cruzar con los resultados de AD para tener una sola fila por persona.
+
+**Fase 4. Informe y corrección**
+
+1. Generar un CSV con persona, regla incumplida, valor actual y valor esperado cuando se conoce.
+2. Subirlo a blob y enviar a cada responsable de datos solo sus filas.
+3. Medir cada semana el número de incidencias por regla para ver la tendencia.
+4. Programar el runbook cada lunes.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Si RR. HH. puede exportar sus datos, pasar a Azure OpenAI la fila de AD y la de RR. HH. para que proponga el valor correcto y redacte la petición de cambio.
+2. Para departamentos mal escritos, pedir al modelo la correspondencia con el catálogo (por ejemplo, «Finanzas y Control» con «Finanzas»).
 
 ### B5.4 Qué se necesita
 
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (solo lectura en AD).
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema con Graph User.Read.All.
+- Hybrid Runbook Worker (solo lectura en AD).
+- Automation Account con identidad administrada y Graph User.Read.All y Domain.Read.All.
 - Storage Account para los informes.
 - Licencia: Entra ID Free.
 
