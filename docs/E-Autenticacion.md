@@ -1,6 +1,6 @@
 # E. Autenticación y acceso condicional
 
-La autenticación es la primera barrera del tenant y también la mayor fuente de llamadas al soporte. Estas cinco iniciativas refuerzan los métodos de autenticación, mantienen al día las políticas y quitan al soporte el trabajo repetitivo de los restablecimientos.
+La autenticación es la primera barrera del tenant y también la mayor fuente de llamadas al soporte. Estas ocho iniciativas refuerzan los métodos de autenticación, mantienen al día las políticas y quitan al soporte el trabajo repetitivo de los restablecimientos.
 
 ## E1. Iniciativa: Acceso condicional (n.º 4 del catálogo)
 
@@ -458,6 +458,264 @@ La emisión del TAP y las comprobaciones son automatización (nivel 2 y 4 tras u
 - Restablecimientos en minutos y con un procedimiento homogéneo.
 - Defensa directa contra la ingeniería social al soporte.
 - Menos carga para el soporte en una de sus tareas más repetitivas.
+
+## E6. Iniciativa: Retirada de la autenticación heredada (n.º 51 del catálogo)
+
+Detecta quién sigue usando protocolos heredados que no admiten MFA (POP, IMAP, SMTP AUTH, ActiveSync básico y otros), migra a cada uno a una alternativa moderna y bloquea esos protocolos.
+
+### E6.1 Qué hace y para qué sirve
+
+Los protocolos heredados no admiten MFA, así que una contraseña robada basta para entrar por ellos; la mayoría de los ataques de password spray los usan. Microsoft ya retiró la autenticación básica en casi todo Exchange Online, pero quedan excepciones como SMTP AUTH para impresoras y escáneres, aplicaciones antiguas y clientes de correo de terceros. Esta iniciativa identifica a los usuarios y dispositivos que todavía los usan, avisa a cada uno con la alternativa (cliente moderno, relay SMTP con conector, OAuth), y cuando la lista está a cero bloquea la autenticación heredada con acceso condicional. Sirve para cerrar una puerta que la MFA no puede proteger.
+
+### E6.2 Cómo se podría agentizar
+
+El agente interpreta cada caso: si un inicio de sesión por SMTP viene de una impresora, de una aplicación de negocio o de un atacante, y propone la alternativa concreta. Atiende las dudas de los usuarios durante la migración. El bloqueo final lo aprueba una persona.
+
+### E6.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos**
+
+1. Confirmar que SignInLogs y NonInteractiveUserSignInLogs llegan a Log Analytics.
+2. Consulta KQL: `SigninLogs | where ClientAppUsed in ("Exchange ActiveSync","IMAP4","POP3","Authenticated SMTP","Other clients","Exchange Web Services","MAPI Over HTTP","Offline Address Book","Outlook Anywhere (RPC over HTTP)","Exchange Online PowerShell") | summarize count() by UserPrincipalName, ClientAppUsed, IPAddress, ResultType`.
+3. Separar los intentos fallidos (ataques) de los correctos (uso real).
+
+**Fase 2. Inventario de uso real**
+
+1. Agrupar por usuario y protocolo; marcar cuentas de servicio y de dispositivos (iniciativa B6).
+2. En Exchange Online, revisar quién tiene SMTP AUTH habilitado: `Get-CASMailbox -ResultSize Unlimited | Where-Object { -not $_.SmtpClientAuthenticationDisabled }`.
+
+**Fase 3. Migración caso por caso**
+
+1. Usuarios con clientes antiguos: aviso con las instrucciones del cliente moderno.
+2. Impresoras y escáneres: pasar a un conector de entrada de Exchange Online con relay por IP o a High Volume Email, o a envío directo.
+3. Aplicaciones: pasar a OAuth con un service principal y Mail.Send acotado (sección Plataforma base).
+4. Al migrar cada buzón: `Set-CASMailbox -Identity {buzon} -SmtpClientAuthenticationDisabled $true`.
+
+**Fase 4. Bloqueo**
+
+1. Directiva de acceso condicional que bloquea Clientes de Exchange ActiveSync y Otros clientes para todos los usuarios, primero en modo solo informe durante dos semanas.
+2. Revisar el impacto en los registros (resultado de la directiva en solo informe) y activarla.
+3. Deshabilitar SMTP AUTH a nivel de organización: `Set-TransportConfig -SmtpClientAuthenticationDisabled $true`.
+
+**Fase 5. Vigilancia y capa de agente**
+
+1. Alerta semanal si aparece algún inicio de sesión heredado correcto.
+2. El agente clasifica cada caso y propone la alternativa; el bloqueo lo aprueba una persona.
+
+### E6.4 Qué se necesita
+
+- Log Analytics con SignInLogs (exige P1 para exportar).
+- Exchange Online: rol View-Only Configuration para el inventario; Exchange Administrator para los cambios.
+- Licencia: Free con los valores predeterminados de seguridad; P1 para la directiva de acceso condicional.
+
+### E6.5 Problema
+
+Mientras exista un protocolo heredado permitido, la MFA se puede rodear. Las excepciones se mantienen años porque nadie sabe qué dispositivo o aplicación las usa.
+
+### E6.6 Solución propuesta
+
+1. Medir quién usa protocolos heredados con éxito.
+2. Migrar cada caso a una alternativa moderna.
+3. Bloquear con acceso condicional y en Exchange Online.
+4. Vigilar que no reaparezcan.
+
+### E6.7 Automatización frente a agentización
+
+La detección y la vigilancia son automatización (nivel 1 y 2). La clasificación de cada caso y la propuesta de alternativa son agentizables. El bloqueo es una decisión humana.
+
+### E6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Log Analytics | SignInLogs | Detección |
+| Exchange View-Only Configuration | Lectura | Inventario |
+| Conditional Access Administrator | Con aprobación | Bloqueo |
+| Licencias | Free o P1 | Acceso condicional |
+
+### E6.9 Riesgos
+
+- **Cortar el envío de una impresora o una aplicación**. Mitigación: modo solo informe y migración previa.
+- **Usuarios con clientes antiguos**. Mitigación: aviso con instrucciones y soporte.
+- **Excepciones que se eternizan**. Mitigación: fecha de caducidad para cada excepción (iniciativa E7).
+
+### E6.10 Valor
+
+- MFA que no se puede rodear.
+- Menos superficie para password spray.
+- Inventario de dispositivos y aplicaciones que envían correo.
+
+## E7. Iniciativa: Excepciones temporales de acceso condicional (n.º 52 del catálogo)
+
+Convierte las exclusiones de acceso condicional en excepciones pedidas, justificadas y con fecha de caducidad, y retira solas las que vencen.
+
+### E7.1 Qué hace y para qué sirve
+
+Toda directiva de acceso condicional acaba teniendo excepciones: alguien que viaja a un país bloqueado, un usuario que todavía no puede usar passkeys, un dispositivo pendiente de cumplir. Se añaden al grupo de exclusión para salir del paso y se quedan para siempre, hasta que la directiva protege a mucha menos gente de la que se cree. Esta iniciativa crea un procedimiento para pedir excepciones con motivo, aprobación y caducidad, las aplica mediante grupos de exclusión con pertenencia temporal y las retira cuando vencen. Además informa de todas las excepciones vigentes. Sirve para que las directivas sigan protegiendo a quien deben.
+
+### E7.2 Cómo se podría agentizar
+
+El agente recibe la petición en lenguaje natural ("me voy a una feria en Dubái la semana que viene"), identifica qué directiva bloquea al usuario, propone la excepción mínima (solo esa directiva, solo esas fechas) y la lanza a aprobación. También recuerda al usuario cuándo vence. La aprobación es humana.
+
+### E7.3 Pasos para hacerlo realidad
+
+**Fase 1. Diseño**
+
+1. Para cada directiva que admita excepciones, crear un grupo de exclusión dedicado (por ejemplo `CA-Excl-PaisesBloqueados`) y documentar quién aprueba.
+2. Duración máxima por tipo: viaje, 14 días; migración de método, 30 días; dispositivo, 7 días.
+
+**Fase 2. Pertenencia temporal**
+
+1. Opción con licencia de gobierno: paquete de acceso por grupo de exclusión en Entitlement Management, con aprobación del responsable y de seguridad y caducidad automática.
+2. Opción con P2: PIM para grupos, con pertenencia elegible y activación limitada en el tiempo.
+3. Opción solo con P1: runbook que añade al grupo con `New-MgGroupMember` y guarda la fecha de fin en la tabla `ExcepcionesCA`.
+
+**Fase 3. Retirada automática (opción P1)**
+
+1. Runbook diario: leer la tabla y, para cada excepción vencida, `Remove-MgGroupMemberByRef`.
+2. Avisar al usuario y al aprobador dos días antes y el día de la retirada.
+
+**Fase 4. Inventario de excepciones**
+
+1. Runbook semanal: recorrer todas las directivas (`Get-MgIdentityConditionalAccessPolicy -All`) y listar usuarios y grupos excluidos, expandiendo los grupos.
+2. Marcar exclusiones directas de usuarios (fuera del procedimiento) y miembros de grupos de exclusión sin entrada en la tabla.
+3. Informe para seguridad con la antigüedad de cada excepción.
+
+**Fase 5. Limpieza inicial**
+
+1. Revisar con cada responsable las exclusiones existentes y pasar las legítimas al procedimiento con fecha.
+2. Retirar las que nadie justifica.
+
+**Fase 6. Capa de agente**
+
+1. Agente de Copilot Studio que recibe la petición, identifica la directiva y propone la excepción mínima.
+2. Lanza la aprobación y recuerda la caducidad; nunca aprueba por sí mismo.
+
+### E7.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Policy.Read.All, GroupMember.ReadWrite.All (solo sobre grupos de exclusión, mediante una unidad administrativa restringida).
+- Storage Account (Table).
+- Licencia: P1; P2 para PIM para grupos o ID Governance para paquetes de acceso.
+
+### E7.5 Problema
+
+Las exclusiones de acceso condicional se acumulan sin fecha ni motivo. Al cabo de un año, una directiva que parecía cubrir a todos deja fuera a decenas de personas que ya no tienen ninguna razón para estar excluidas.
+
+### E7.6 Solución propuesta
+
+1. Un grupo de exclusión por directiva y un procedimiento para pedir excepciones.
+2. Pertenencia temporal con aprobación.
+3. Retirada automática al vencer.
+4. Informe semanal de todas las excepciones vigentes.
+
+### E7.7 Automatización frente a agentización
+
+La retirada y el inventario son automatización (nivel 4 para retirar, porque restaura la protección). La petición y el análisis de qué excepción hace falta son agentizables. La aprobación es humana.
+
+### E7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Policy.Read.All | Lectura de directivas | Inventario |
+| Graph GroupMember.ReadWrite.All | Acotado con unidad administrativa restringida | Añadir y quitar |
+| Licencias | P1; P2 o ID Governance para caducidad nativa | Pertenencia temporal |
+
+### E7.9 Riesgos
+
+- **Añadir permisos de escritura sobre grupos de exclusión**: son grupos sensibles. Mitigación: unidad administrativa de gestión restringida y alertas.
+- **Usuarios que se quedan bloqueados al vencer**. Mitigación: aviso previo y renovación con nueva aprobación.
+- **Excepciones fuera del procedimiento**. Mitigación: el inventario semanal las detecta.
+
+### E7.10 Valor
+
+- Directivas que protegen a quien deben.
+- Excepciones con motivo, aprobador y fecha.
+- Menos trabajo manual para quitar exclusiones.
+
+## E8. Iniciativa: Despliegue y seguimiento de Windows Hello for Business (n.º 53 del catálogo)
+
+Despliega Windows Hello for Business por oleadas, con confianza de Kerberos en la nube en el entorno híbrido, y sigue quién lo tiene registrado y quién no.
+
+### E8.1 Qué hace y para qué sirve
+
+Windows Hello for Business sustituye la contraseña en el inicio de sesión de Windows por una credencial ligada al dispositivo (PIN o biometría), resistente a phishing. En un entorno híbrido, el modelo recomendado es la confianza de Kerberos en la nube, que no necesita PKI. El trabajo pesado no es configurarlo, sino seguir el despliegue: qué equipos tienen la directiva, qué usuarios se han registrado, quién sigue usando contraseña y por qué. Esta iniciativa prepara la configuración, despliega por oleadas, mide el registro semana a semana y avisa a quien se ha quedado atrás. Sirve para avanzar hacia el inicio de sesión sin contraseña y reducir el robo de credenciales en el puesto.
+
+### E8.2 Cómo se podría agentizar
+
+El agente diagnostica por qué un usuario no ha registrado Hello (equipo sin la directiva, sin TPM, sin cámara compatible, sin línea de visión con un controlador de dominio) y le manda instrucciones personalizadas o abre una incidencia al equipo de puesto. Resume la evolución del despliegue para la dirección.
+
+### E8.3 Pasos para hacerlo realidad
+
+**Fase 1. Requisitos híbridos**
+
+1. Comprobar que los equipos están unidos a Entra o unidos a Entra de forma híbrida y gestionados por Intune.
+2. Controladores de dominio con Windows Server 2016 o posterior con las actualizaciones al día.
+3. Crear el objeto de servidor Kerberos de Entra en cada dominio con el módulo AzureADHybridAuthenticationManagement: `Set-AzureADKerberosServer -Domain {dominio} -UserPrincipalName {admin}` (requiere Domain Admins y un administrador global, de forma puntual).
+
+**Fase 2. Directiva**
+
+1. En Intune, perfil de catálogo de configuración de Windows Hello for Business: habilitado, usar confianza de Kerberos en la nube, requisitos de PIN y uso de TPM.
+2. Asignarlo al grupo piloto.
+
+**Fase 3. Oleadas**
+
+1. Grupos `WHfB-Piloto`, `WHfB-Ola1` y `WHfB-Ola2`; mover miembros con `New-MgGroupMember` según el inventario.
+2. Comunicación previa a cada ola con la guía de registro.
+
+**Fase 4. Seguimiento semanal**
+
+1. Runbook: `Get-MgReportAuthenticationMethodUserRegistrationDetail -All` y buscar `windowsHelloForBusiness` en `methodsRegistered`.
+2. Cruzar con los usuarios de cada ola y con los dispositivos de Intune (`Get-MgDeviceManagementManagedDevice`) para saber si el equipo tiene la directiva aplicada.
+3. Inicios de sesión de Windows por tipo de autenticación (`SigninLogs`, `AuthenticationDetails`) para ver quién sigue usando contraseña.
+4. Informe de evolución y aviso a los usuarios no registrados.
+
+**Fase 5. Capa de agente**
+
+1. El agente diagnostica cada caso atascado y propone la solución o abre incidencia al equipo de puesto.
+2. Resume la evolución para la dirección.
+
+### E8.4 Qué se necesita
+
+- Intune para la directiva de Windows Hello for Business.
+- Módulo AzureADHybridAuthenticationManagement y permisos puntuales de Domain Admins y Global Administrator para el objeto Kerberos.
+- Graph: AuditLog.Read.All, DeviceManagementManagedDevices.Read.All, GroupMember.ReadWrite.All.
+- Licencia: Entra Free; Intune (incluido en Microsoft 365 E3 y E5).
+
+### E8.5 Problema
+
+El inicio de sesión de Windows con contraseña es la fuente de muchas credenciales robadas y de muchas llamadas al soporte. Los despliegues de Windows Hello se quedan a medias porque nadie sigue quién falta ni por qué.
+
+### E8.6 Solución propuesta
+
+1. Configurar la confianza de Kerberos en la nube.
+2. Desplegar la directiva por oleadas.
+3. Medir cada semana el registro y el uso real.
+4. Diagnosticar y resolver los casos atascados.
+
+### E8.7 Automatización frente a agentización
+
+La medición y los avisos son automatización (nivel 2). El diagnóstico de casos atascados es agentizable, porque las causas son variadas.
+
+### E8.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph AuditLog.Read.All | Informe de métodos | Seguimiento |
+| Graph DeviceManagementManagedDevices.Read.All | Dispositivos de Intune | Diagnóstico |
+| Domain Admins y Global Administrator | Uso puntual | Objeto Kerberos |
+| Licencias | Free más Intune | Directiva |
+
+### E8.9 Riesgos
+
+- **Usuarios sin equipo compatible**. Mitigación: llaves FIDO2 como alternativa.
+- **Problemas de acceso a recursos locales**. Mitigación: piloto con usuarios de varios perfiles.
+- **Permisos elevados para el objeto Kerberos**. Mitigación: uso puntual, con PIM y registro.
+
+### E8.10 Valor
+
+- Inicio de sesión en Windows sin contraseña.
+- Menos robos de credenciales en el puesto.
+- Menos llamadas por contraseñas olvidadas.
 
 
 ---

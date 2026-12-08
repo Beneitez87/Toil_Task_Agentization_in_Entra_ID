@@ -1,6 +1,6 @@
 # A. Aplicaciones e identidades de carga de trabajo
 
-Las aplicaciones registradas en Entra ID son identidades que no duermen ni cambian de puesto, pero acumulan credenciales, permisos y configuraciones que nadie revisa. Esta categoría agrupa cinco iniciativas que mantienen bajo control ese parque de aplicaciones.
+Las aplicaciones registradas en Entra ID son identidades que no duermen ni cambian de puesto, pero acumulan credenciales, permisos y configuraciones que nadie revisa. Esta categoría agrupa ocho iniciativas que mantienen bajo control ese parque de aplicaciones.
 
 ## A1. Iniciativa: Caducidad de secretos y certificados (n.º 1 del catálogo)
 
@@ -514,6 +514,287 @@ La detección es una regla fija (nivel 2). El agente investiga cada alerta antes
 - Detección temprana de una técnica de ataque silenciosa y de alto impacto.
 - Trazabilidad de quién cambia credenciales y por qué.
 - Base técnica (registros en Log Analytics) que reutilizan otras iniciativas.
+
+## A6. Iniciativa: Certificados de firma SAML de las enterprise apps (n.º 41 del catálogo)
+
+Vigila la caducidad de los certificados con los que Entra firma los tokens SAML de cada aplicación empresarial y coordina su renovación con el proveedor antes de que el inicio de sesión deje de funcionar.
+
+### A6.1 Qué hace y para qué sirve
+
+Cada aplicación con inicio de sesión único SAML tiene un certificado de firma de tokens, normalmente de tres años, que Entra usa para firmar las aserciones. Cuando caduca, la aplicación rechaza el token y nadie puede entrar. A diferencia de los secretos de la iniciativa A1, aquí la renovación no termina en Entra: hay que generar el certificado nuevo, enviarlo al proveedor o al equipo de la aplicación, que lo cargue, y solo entonces activarlo. Esta iniciativa detecta los certificados que caducan, genera el nuevo con antelación, avisa al responsable con los metadatos actualizados y sigue el proceso hasta que el certificado nuevo está activo. Sirve para evitar caídas de aplicaciones de negocio (nómina, CRM, viajes) por un certificado olvidado.
+
+### A6.2 Cómo se podría agentizar
+
+El agente prepara para cada aplicación el mensaje al proveedor con la URL de metadatos y las instrucciones de su producto, porque cada SaaS tiene su propio procedimiento. Lleva el seguimiento de la conversación, detecta cuándo el proveedor confirma la carga y propone el momento de activar el certificado nuevo. La activación la confirma una persona.
+
+### A6.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Application.Read.All para el inventario y, solo para el runbook de renovación, Application.ReadWrite.All.
+3. Crear en la Storage Account la tabla `CertificadosSaml` para guardar estado y avisos.
+
+**Fase 2. Inventario semanal**
+
+1. Runbook `Get-SamlCerts`: `Get-MgServicePrincipal -All -Filter "preferredSingleSignOnMode eq 'saml'" -Property id,displayName,appId,keyCredentials,preferredTokenSigningKeyThumbprint,notificationEmailAddresses`.
+2. Para cada aplicación, quedarse con las `keyCredentials` de uso `Sign` y leer `endDateTime`.
+3. Marcar el certificado activo (el que coincide con `preferredTokenSigningKeyThumbprint`) y calcular los días hasta su caducidad.
+4. Leer los owners (`Get-MgServicePrincipalOwner`) y las direcciones de notificación; si no hay ninguna, marcar la aplicación como huérfana para la iniciativa A7.
+
+**Fase 3. Generar el certificado nuevo con antelación**
+
+1. A 60 días de la caducidad, crear el certificado nuevo inactivo: `Add-MgServicePrincipalTokenSigningCertificate -ServicePrincipalId {id} -EndDateTime (Get-Date).AddYears(3)`.
+2. Comprobar que el certificado anterior sigue siendo el activo: el nuevo no se usa hasta que se cambie la huella preferida.
+3. Guardar en la tabla la huella nueva y el estado `Generado`.
+
+**Fase 4. Aviso y coordinación**
+
+1. Enviar al responsable, desde el buzón de la plataforma, la URL de metadatos de federación de la aplicación y el certificado nuevo en Base64.
+2. Recordatorios a 30, 15 y 7 días si no hay confirmación de que el proveedor lo ha cargado.
+3. Si la aplicación admite varios certificados a la vez, pedir que carguen el nuevo sin quitar el antiguo.
+
+**Fase 5. Activación con aprobación**
+
+1. Cuando el responsable confirma, enviar una tarjeta de aprobación a Teams.
+2. Al aprobar: `Update-MgServicePrincipal -ServicePrincipalId {id} -PreferredTokenSigningKeyThumbprint {huellaNueva}`.
+3. Pedir al responsable una prueba de inicio de sesión y, si falla, volver a la huella anterior.
+4. Registrar el cambio y cerrar el caso en la tabla.
+
+**Fase 6. Capa de agente**
+
+1. El agente redacta el mensaje al proveedor adaptado a su producto y lleva el hilo de la conversación.
+2. Propone la fecha de activación; la activación siempre la aprueba una persona.
+
+### A6.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Application.Read.All; Application.ReadWrite.All solo para generar y activar certificados.
+- Mail.Send limitado al buzón de la plataforma.
+- Storage Account (Table).
+- Licencia: Free.
+
+### A6.5 Problema
+
+Los certificados de firma SAML duran años, así que nadie recuerda cuándo caducan. Entra envía avisos a una dirección de notificación que suele ser la de quien configuró la aplicación, que a menudo ya no está. El resultado es una caída de una aplicación de negocio un lunes por la mañana y una renovación urgente con un proveedor que tarda días en responder.
+
+### A6.6 Solución propuesta
+
+1. Inventariar cada semana todas las aplicaciones SAML y la fecha de caducidad de su certificado activo.
+2. Generar el certificado nuevo con 60 días de antelación, sin activarlo.
+3. Avisar al responsable con los metadatos y el certificado nuevo, y recordar hasta que confirme.
+4. Activar el certificado nuevo con aprobación y comprobar el inicio de sesión.
+5. Corregir las direcciones de notificación vacías u obsoletas.
+
+### A6.7 Automatización frente a agentización
+
+El inventario, la generación del certificado y los avisos son automatización pura (nivel 2). El agente aporta en la coordinación con el proveedor (nivel 3): redacta el mensaje adecuado para cada producto y sigue la respuesta. La activación es una acción con aprobación humana.
+
+### A6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Application.Read.All | Lectura de service principals y certificados | Inventario |
+| Graph Application.ReadWrite.All | Solo en la identidad del runbook de renovación | Generar y activar certificados |
+| Mail.Send acotado | Buzón de la plataforma con RBAC for Applications | Avisos |
+| Licencias | Entra ID Free | El SSO SAML está incluido |
+
+### A6.9 Riesgos
+
+- **Activar el certificado antes de que el proveedor lo cargue**: corta el acceso. Mitigación: activación solo tras confirmación y con vuelta atrás preparada.
+- **Permiso de escritura amplio**. Application.ReadWrite.All permite modificar cualquier aplicación. Mitigación: identidad separada, registro y alerta de cada cambio.
+- **Proveedores lentos**. Mitigación: empezar a 60 días y escalar al responsable de negocio.
+
+### A6.10 Valor
+
+- Cero caídas de aplicaciones por certificados SAML caducados.
+- Renovaciones planificadas en lugar de urgentes.
+- Inventario fiable de las aplicaciones federadas y sus responsables.
+
+## A7. Iniciativa: Aplicaciones y service principals sin owner (n.º 42 del catálogo)
+
+Detecta las aplicaciones y service principals que no tienen owner o cuyo owner ya no está en la empresa, y propone y asigna un responsable real.
+
+### A7.1 Qué hace y para qué sirve
+
+Muchas iniciativas del catálogo dependen de saber a quién avisar: caducidades, permisos excesivos, consentimientos. Pero buena parte de las aplicaciones registradas no tienen owner, o lo tienen deshabilitado porque la persona se fue. Esta iniciativa localiza esas aplicaciones, busca pistas de quién es el responsable real (quién la creó, quién la usa, qué grupo tiene acceso, a qué departamento pertenece) y propone un owner que lo confirma antes de asignarlo. Sirve para que el resto de avisos lleguen a alguien y para que cada aplicación tenga una persona que responda por ella.
+
+### A7.2 Cómo se podría agentizar
+
+Es una tarea de investigación ideal para un agente: cruza registros de auditoría, inicios de sesión, asignaciones de usuarios y grupos y el directorio para deducir el responsable probable, y explica en qué se basa. Después pregunta a esa persona si acepta la responsabilidad. Si la rechaza, prueba con el siguiente candidato o con el responsable del departamento.
+
+### A7.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Application.Read.All, AuditLog.Read.All, User.Read.All y Directory.Read.All.
+3. Crear la tabla `PropuestasOwner` en la Storage Account.
+
+**Fase 2. Inventario de huérfanas**
+
+1. Runbook `Get-OrphanApps`: `Get-MgApplication -All` y, para cada una, `Get-MgApplicationOwner`.
+2. Hacer lo mismo con los service principals de tipo aplicación del propio tenant (`Get-MgServicePrincipal -All -Filter "servicePrincipalType eq 'Application'"` y `Get-MgServicePrincipalOwner`).
+3. Marcar como huérfanas las que no tienen owner y las que solo tienen owners deshabilitados (`accountEnabled` false) o eliminados.
+4. Excluir las aplicaciones de Microsoft y las de proveedores externos, que se gestionan de otra forma.
+
+**Fase 3. Búsqueda de candidatos**
+
+1. Creador: buscar en Log Analytics el evento `Add application` y leer `InitiatedBy` (los registros de auditoría tienen retención limitada, por eso conviene haberlos enviado a Log Analytics).
+2. Usuarios: `Get-MgServicePrincipalAppRoleAssignedTo` para ver qué grupos y usuarios tienen acceso, y SigninLogs para ver quién la usa más.
+3. Contexto: departamento y responsable de los candidatos (`Get-MgUser -Property department,manager`).
+4. Puntuar a cada candidato y quedarse con los tres mejores.
+
+**Fase 4. Confirmación y asignación**
+
+1. Enviar al candidato principal un correo o tarjeta de Teams con la aplicación, el motivo de la propuesta y dos botones: acepto o no soy yo.
+2. Si acepta, añadirlo con `New-MgApplicationOwnerByRef` (identidad con Application.ReadWrite.All) y registrar el cambio.
+3. Si no acepta o no responde en 10 días, pasar al siguiente candidato y, al final, al responsable del departamento.
+4. Las aplicaciones sin responsable tras todo el proceso pasan a la lista de candidatas a retirada de la iniciativa A2.
+
+**Fase 5. Prevención**
+
+1. Exigir al menos dos owners por aplicación en el procedimiento de alta.
+2. Incluir en la iniciativa B2 (bajas) la reasignación de las aplicaciones de la persona que se va.
+
+**Fase 6. Capa de agente**
+
+1. El agente hace la investigación de candidatos y explica la evidencia de cada uno.
+2. La asignación solo se hace cuando la persona acepta.
+
+### A7.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Application.Read.All, AuditLog.Read.All, User.Read.All, Directory.Read.All; Application.ReadWrite.All solo para asignar.
+- Log Analytics con los registros de auditoría y de inicios de sesión (exige P1 para exportarlos; sin él, solo 7 días de auditoría en la API).
+- Licencia: Free para el inventario; P1 recomendado.
+
+### A7.5 Problema
+
+Sin owner, nadie recibe los avisos de caducidad, nadie justifica los permisos y nadie decide si la aplicación se puede retirar. Hoy averiguar quién es el responsable de una aplicación exige revisar registros a mano y preguntar por correo a medio departamento.
+
+### A7.6 Solución propuesta
+
+1. Inventariar cada mes las aplicaciones y service principals sin owner o con owners inactivos.
+2. Buscar candidatos por creación, uso y acceso.
+3. Pedir confirmación al candidato antes de asignarlo.
+4. Escalar al responsable del departamento si nadie acepta.
+5. Llevar las que siguen huérfanas a la revisión de retirada.
+
+### A7.7 Automatización frente a agentización
+
+El inventario es automatización (nivel 1). La búsqueda del responsable es claramente agentizable (nivel 3): exige combinar varias fuentes e interpretar. La asignación se hace solo con la aceptación de la persona.
+
+### A7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones, owners y asignaciones | Inventario |
+| Graph AuditLog.Read.All | Registros de auditoría e inicios de sesión | Buscar candidatos |
+| Graph Application.ReadWrite.All | Solo en la identidad de asignación | Añadir owner |
+| Licencias | Free; P1 para conservar registros | Historia de creación y uso |
+
+### A7.9 Riesgos
+
+- **Asignar a la persona equivocada**. Mitigación: siempre con su aceptación.
+- **Owner como vía de escalada**: un owner puede añadir credenciales a la aplicación. Mitigación: no asignar owners a aplicaciones con permisos de nivel 0 sin revisión de seguridad (iniciativa D7).
+- **Registros insuficientes**. Mitigación: enviar los registros a Log Analytics desde el primer día.
+
+### A7.10 Valor
+
+- Cada aplicación con una persona responsable.
+- Los avisos del resto de iniciativas llegan a alguien.
+- Base para retirar las aplicaciones que nadie reclama.
+
+## A8. Iniciativa: Sustitución de secretos por federación de identidades (n.º 43 del catálogo)
+
+Identifica las aplicaciones que usan secretos o certificados desde Azure, GitHub u otros entornos que admiten federación, y planifica su paso a identidades administradas o credenciales federadas para que dejen de existir secretos que caducan o se filtran.
+
+### A8.1 Qué hace y para qué sirve
+
+La mejor forma de no tener que renovar un secreto es no tenerlo. Muchas aplicaciones que usan un secreto de cliente se ejecutan en sitios que pueden autenticarse sin él: recursos de Azure (que admiten identidades administradas), pipelines de GitHub Actions o Azure DevOps, Kubernetes y otras nubes (que admiten credenciales de identidad federada). Esta iniciativa detecta esas aplicaciones a partir de sus inicios de sesión, propone la alternativa sin secreto para cada una, acompaña la migración y, al final, restringe la creación de nuevos secretos con directivas de gestión de aplicaciones. Sirve para reducir de raíz el trabajo de la iniciativa A1 y el riesgo de secretos filtrados en repositorios.
+
+### A8.2 Cómo se podría agentizar
+
+El agente analiza dónde y cómo se usa cada aplicación (IP de origen, tipo de credencial, recurso al que accede) y propone el método sin secreto adecuado, con los pasos concretos para el equipo propietario. También responde las dudas de los equipos durante la migración. Restringir la creación de secretos es una decisión que aprueba una persona.
+
+### A8.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos y permisos**
+
+1. Confirmar que ServicePrincipalSignInLogs llega a Log Analytics (sección Plataforma base).
+2. Conceder a la identidad administrada Application.Read.All y AuditLog.Read.All.
+
+**Fase 2. Detección de candidatas**
+
+1. Consulta KQL: `AADServicePrincipalSignInLogs | summarize Inicios = count(), IPs = make_set(IPAddress, 20) by AppId, ServicePrincipalName, ClientCredentialType`.
+2. Quedarse con `ClientCredentialType` igual a `clientSecret` o `clientAssertion` con certificado.
+3. Clasificar el origen: IP de Azure (descargar los rangos de etiquetas de servicio de Azure), rangos de GitHub Actions (API `meta` de GitHub) o IP corporativas.
+4. Cruzar con `Get-MgApplication -Property passwordCredentials,keyCredentials` para saber cuántos secretos tiene cada aplicación.
+
+**Fase 3. Propuesta por aplicación**
+
+1. Si se ejecuta en un recurso de Azure (App Service, Functions, máquina virtual, Logic App): proponer identidad administrada y la concesión de los mismos permisos de Graph o RBAC.
+2. Si se ejecuta en GitHub Actions o Azure DevOps: proponer credencial federada con `New-MgApplicationFederatedIdentityCredential` (emisor, sujeto con repositorio y rama o entorno, audiencia `api://AzureADTokenExchange`).
+3. Si se ejecuta en Kubernetes: proponer Microsoft Entra Workload ID con credencial federada.
+4. Si se ejecuta en un servidor propio sin federación: proponer pasar de secreto a certificado guardado en Key Vault.
+5. Enviar la propuesta al owner con los pasos y una fecha objetivo.
+
+**Fase 4. Migración y limpieza**
+
+1. El equipo propietario despliega el nuevo método; el runbook comprueba en los inicios de sesión que el tipo de credencial ha cambiado.
+2. Tras 14 días sin uso del secreto, proponer su eliminación con `Remove-MgApplicationPassword`, con aprobación del owner.
+
+**Fase 5. Prevención**
+
+1. Con Workload ID Premium, configurar la directiva de gestión de aplicaciones predeterminada del tenant (`Update-MgPolicyDefaultAppManagementPolicy`) para bloquear secretos nuevos o limitar su vida máxima en aplicaciones creadas a partir de una fecha.
+2. Sin esa licencia, documentar el estándar y vigilar con la iniciativa A5 los secretos nuevos.
+
+**Fase 6. Capa de agente**
+
+1. El agente propone el método adecuado para cada aplicación y responde dudas de los equipos.
+2. La eliminación de secretos y las directivas las aprueba una persona.
+
+### A8.4 Qué se necesita
+
+- Log Analytics con ServicePrincipalSignInLogs.
+- Graph: Application.Read.All, AuditLog.Read.All; Application.ReadWrite.All para quitar secretos y crear credenciales federadas.
+- Licencia: Free para identidades administradas y credenciales federadas; Microsoft Entra Workload ID Premium para las directivas de gestión de aplicaciones que restringen secretos.
+
+### A8.5 Problema
+
+Cada secreto es trabajo (renovarlo) y riesgo (filtrarlo). Muchos secretos existen solo porque nadie sabía que la aplicación podía autenticarse sin ellos, y aparecen en archivos de configuración, variables de pipelines y, con mala suerte, en repositorios públicos.
+
+### A8.6 Solución propuesta
+
+1. Detectar las aplicaciones con secretos que se usan desde entornos con federación.
+2. Proponer el método sin secreto adecuado para cada una.
+3. Comprobar la migración en los registros y retirar el secreto.
+4. Restringir la creación de secretos nuevos.
+
+### A8.7 Automatización frente a agentización
+
+La detección y la comprobación son automatización (nivel 1). La propuesta por aplicación es agentizable (nivel 3), porque cada caso exige entender cómo se ejecuta. Retirar secretos y aplicar directivas son decisiones humanas.
+
+### A8.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Application.Read.All, AuditLog.Read.All | Lectura de aplicaciones e inicios de sesión | Detección |
+| Graph Application.ReadWrite.All | Identidad separada y con aprobación | Quitar secretos |
+| Licencias | Free; Workload ID Premium para directivas de gestión de aplicaciones | Prevención |
+
+### A8.9 Riesgos
+
+- **Retirar un secreto que aún se usa**: corta la aplicación. Mitigación: 14 días sin uso comprobado y aprobación del owner.
+- **Sujeto federado demasiado amplio**: por ejemplo, cualquier rama del repositorio. Mitigación: sujeto limitado a rama o entorno protegido.
+- **Resistencia de los equipos**. Mitigación: guía paso a paso y apoyo del agente.
+
+### A8.10 Valor
+
+- Menos secretos que renovar y vigilar.
+- Menor riesgo de credenciales filtradas.
+- Menos trabajo en las iniciativas A1, A5 y A2.
 
 
 ---

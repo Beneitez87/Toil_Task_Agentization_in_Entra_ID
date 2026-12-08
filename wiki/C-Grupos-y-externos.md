@@ -1,6 +1,6 @@
 # C. Grupos y colaboración externa
 
-Los grupos son el mecanismo con el que se conceden casi todos los accesos, y los invitados son la puerta por la que entran personas de fuera. Ambos crecen sin control si nadie los cuida. Estas cinco iniciativas mantienen ordenados los grupos y acotada la colaboración externa.
+Los grupos son el mecanismo con el que se conceden casi todos los accesos, y los invitados son la puerta por la que entran personas de fuera. Ambos crecen sin control si nadie los cuida. Estas ocho iniciativas mantienen ordenados los grupos y acotada la colaboración externa.
 
 ## C1. Iniciativa: Invitados con patrocinador (n.º 17 del catálogo)
 
@@ -464,6 +464,277 @@ Comprobar la convención es automatización (nivel 1 y 2). Proponer un buen nomb
 - Un directorio comprensible, en el que el nombre de un grupo dice qué concede.
 - Menos duplicados y menos grupos de prueba olvidados.
 - Protección de la información alineada con la sensibilidad real de cada espacio.
+
+## C6. Iniciativa: Grupos de seguridad vacíos o sin uso (n.º 46 del catálogo)
+
+Localiza los grupos de seguridad vacíos, sin owner o que no conceden ningún acceso, en Entra y en AD, y gestiona su retirada con el responsable.
+
+### C6.1 Qué hace y para qué sirve
+
+Los grupos se crean para un proyecto, una aplicación o una migración y se quedan para siempre. Con los años hay miles, muchos vacíos o sin ningún uso, y nadie se atreve a borrarlos porque no sabe qué podría romper. Esta iniciativa comprueba para cada grupo si tiene miembros y si se usa en algún sitio: asignaciones de aplicaciones, directivas de acceso condicional, licencias por grupo, roles, paquetes de acceso o permisos de Azure. Con eso propone a su owner la retirada de los que no sirven. Sirve para que el directorio sea comprensible y para que las revisiones de acceso se centren en lo que importa.
+
+### C6.2 Cómo se podría agentizar
+
+El agente investiga los casos dudosos: un grupo sin uso aparente puede estar referenciado en una aplicación externa o en permisos de SharePoint. Pregunta al owner o al creador, resume las respuestas y propone la retirada. El borrado de grupos de seguridad no tiene papelera en Entra, así que siempre lo aprueba una persona.
+
+### C6.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Group.Read.All, Application.Read.All, Policy.Read.All, RoleManagement.Read.Directory y EntitlementManagement.Read.All; en Azure, el rol Reader en el grupo de administración raíz.
+
+**Fase 2. Inventario de grupos de Entra**
+
+1. `Get-MgGroup -All -Property id,displayName,groupTypes,securityEnabled,onPremisesSyncEnabled,createdDateTime,assignedLicenses`.
+2. Contar miembros con `Get-MgGroupMemberCount -GroupId {id} -ConsistencyLevel eventual`.
+3. Leer owners con `Get-MgGroupOwner`.
+
+**Fase 3. Comprobación de uso**
+
+1. Asignaciones de aplicaciones: `Get-MgGroupAppRoleAssignment`.
+2. Acceso condicional: recorrer `Get-MgIdentityConditionalAccessPolicy -All` y buscar el id del grupo en includeGroups y excludeGroups.
+3. Licencias por grupo: `assignedLicenses` no vacío.
+4. Roles: grupos con rol asignable y asignaciones en `Get-MgRoleManagementDirectoryRoleAssignment`.
+5. Paquetes de acceso: recursos de catálogos de Entitlement Management.
+6. Azure: consulta de Azure Resource Graph sobre `authorizationresources` buscando el id del grupo.
+7. Marcar como sin uso los que no aparecen en ninguna fuente.
+
+**Fase 4. Grupos de AD**
+
+1. En el Hybrid Runbook Worker: `Get-ADGroup -Filter * -Properties Members,MemberOf,ManagedBy,whenChanged`.
+2. Vacíos: sin `Members`; sin cambios en un año: `whenChanged`.
+3. Los grupos sincronizados se retiran en AD, no en Entra.
+
+**Fase 5. Retirada con el owner**
+
+1. Enviar al owner (o al creador) la lista de sus grupos candidatos con 30 días para objetar.
+2. Fase de cuarentena: renombrar con prefijo `RETIRAR-` y anotar la fecha en la descripción.
+3. A los 30 días, con aprobación: `Remove-MgGroup` en la nube o `Remove-ADGroup` en AD (AD tiene papelera de reciclaje; los grupos de seguridad de Entra no).
+4. Exportar antes la lista de miembros y propiedades a un blob.
+
+**Fase 6. Capa de agente**
+
+1. El agente investiga los grupos dudosos y resume la evidencia de uso.
+2. Propone la lista mensual de retirada; la aprobación es humana.
+
+### C6.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Group.Read.All, Application.Read.All, Policy.Read.All, RoleManagement.Read.Directory, EntitlementManagement.Read.All; Group.ReadWrite.All solo para retirar.
+- Rol Reader en Azure para consultar asignaciones RBAC.
+- Hybrid Runbook Worker para los grupos de AD.
+- Licencia: Free.
+
+### C6.5 Problema
+
+Miles de grupos sin uso hacen el directorio incomprensible, alargan las revisiones de acceso y esconden los grupos que sí importan. Nadie los borra porque no se sabe qué depende de ellos.
+
+### C6.6 Solución propuesta
+
+1. Inventariar grupos de Entra y de AD con miembros y owners.
+2. Comprobar el uso de cada grupo en todas las fuentes conocidas.
+3. Proponer la retirada al owner con un periodo de cuarentena.
+4. Retirar con aprobación y exportar antes su contenido.
+
+### C6.7 Automatización frente a agentización
+
+La comprobación de uso es automatización (nivel 1 y 2). La investigación de casos dudosos es agentizable. El borrado es siempre una decisión humana.
+
+### C6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph de lectura | Group, Application, Policy, RoleManagement, EntitlementManagement | Comprobar uso |
+| Azure Reader | Grupo de administración raíz | Asignaciones RBAC |
+| Graph Group.ReadWrite.All | Identidad separada y con aprobación | Retirar |
+| Licencias | Free | Gestión de grupos |
+
+### C6.9 Riesgos
+
+- **Borrar un grupo usado fuera de Entra**: por ejemplo en una aplicación que lee pertenencias. Mitigación: cuarentena previa y exportación.
+- **Sin papelera para grupos de seguridad de Entra**. Mitigación: exportar miembros y propiedades antes de borrar.
+- **Grupos sincronizados**. Mitigación: retirarlos siempre en AD.
+
+### C6.10 Valor
+
+- Directorio más pequeño y comprensible.
+- Revisiones de acceso más cortas.
+- Menos accesos olvidados detrás de grupos olvidados.
+
+## C7. Iniciativa: Dominios permitidos e invitaciones de invitados (n.º 47 del catálogo)
+
+Analiza a qué dominios se invita a invitados, mantiene la lista de dominios permitidos o bloqueados y detecta invitaciones de riesgo, como cuentas personales o dominios recién creados.
+
+### C7.1 Qué hace y para qué sirve
+
+Por defecto, cualquier usuario puede invitar a cualquier persona de cualquier dominio. Eso facilita la colaboración, pero también que se invite a cuentas personales o a dominios de competidores. Las restricciones de colaboración de Entra permiten una lista de dominios permitidos o bloqueados, pero mantenerla a mano es inviable. Esta iniciativa analiza las invitaciones de los últimos meses, propone qué dominios permitir y cuáles bloquear, revisa quién puede invitar y vigila las invitaciones nuevas a dominios inusuales. Sirve para colaborar con quien se debe y cerrar la puerta a quien no.
+
+### C7.2 Cómo se podría agentizar
+
+El agente clasifica los dominios a los que se invita (cliente, proveedor, cuenta personal, dominio desconocido) usando el contexto: quién invita, a qué grupo y con qué frecuencia. Para cada invitación de riesgo pregunta al que invitó por el motivo. Los cambios en la lista de dominios los aprueba una persona.
+
+### C7.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos y permisos**
+
+1. Confirmar que AuditLogs llega a Log Analytics.
+2. Conceder a la identidad administrada User.Read.All, AuditLog.Read.All y Policy.Read.All.
+
+**Fase 2. Análisis de invitaciones**
+
+1. Consulta KQL: `AuditLogs | where OperationName == "Invite external user"`, extraer el correo invitado, el dominio, quién invita y la fecha.
+2. Inventario actual: `Get-MgUser -All -Filter "userType eq 'Guest'" -Property mail,createdDateTime,externalUserState`.
+3. Agrupar por dominio: número de invitados, quién invita y a qué grupos o equipos acceden.
+
+**Fase 3. Clasificación de dominios**
+
+1. Cuentas personales: gmail.com, outlook.com, hotmail.com, yahoo.com y similares.
+2. Dominios de clientes y proveedores conocidos: cruzar con la lista de Compras o del CRM.
+3. Dominios recién registrados o desconocidos: comprobar la fecha de registro con un servicio de WHOIS.
+
+**Fase 4. Configuración**
+
+1. Revisar `Get-MgPolicyAuthorizationPolicy` (`allowInvitesFrom`, `guestUserRoleId`) y limitar quién puede invitar, por ejemplo solo miembros o un rol de invitador.
+2. Proponer la lista de dominios permitidos o bloqueados en Configuración de colaboración externa y aplicarla con aprobación.
+3. Para socios con mucha colaboración, valorar la configuración de acceso entre organizaciones (iniciativa C2).
+
+**Fase 5. Vigilancia continua**
+
+1. Alerta cada hora con invitaciones a dominios no clasificados o personales.
+2. Pregunta automática al que invitó: motivo y patrocinador (iniciativa C1).
+
+**Fase 6. Capa de agente**
+
+1. El agente clasifica los dominios nuevos y explica su propuesta.
+2. Cada cambio en la lista de dominios lo aprueba una persona.
+
+### C7.4 Qué se necesita
+
+- Log Analytics con AuditLogs (exige P1 para exportar).
+- Graph: User.Read.All, AuditLog.Read.All, Policy.Read.All; Policy.ReadWrite.Authorization para cambiar quién puede invitar.
+- Lista de clientes y proveedores (CRM o Compras).
+- Licencia: Free (P1 para exportar registros).
+
+### C7.5 Problema
+
+Sin control de dominios, el tenant acumula invitados de cuentas personales y de empresas con las que ya no se colabora. Cuando alguien pregunta con quién compartimos información, nadie puede responder rápido.
+
+### C7.6 Solución propuesta
+
+1. Analizar las invitaciones por dominio.
+2. Clasificar los dominios y proponer la lista de permitidos o bloqueados.
+3. Limitar quién puede invitar.
+4. Vigilar las invitaciones nuevas y pedir el motivo de las inusuales.
+
+### C7.7 Automatización frente a agentización
+
+El análisis y la vigilancia son automatización (nivel 1 y 2). La clasificación de dominios es agentizable. Los cambios de configuración son humanos.
+
+### C7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph User.Read.All, AuditLog.Read.All, Policy.Read.All | Lectura | Análisis |
+| Graph Policy.ReadWrite.Authorization | Con aprobación | Quién puede invitar |
+| Licencias | Free; P1 para exportar registros | Historia de invitaciones |
+
+### C7.9 Riesgos
+
+- **Bloquear un dominio de un socio**. Mitigación: lista propuesta y validada con negocio.
+- **Lista de permitidos demasiado restrictiva**: frena la colaboración. Mitigación: empezar con lista de bloqueados.
+- **Datos de WHOIS incompletos**. Mitigación: solo como señal, no como decisión.
+
+### C7.10 Valor
+
+- Colaboración externa con socios conocidos.
+- Menos invitados de cuentas personales.
+- Respuesta inmediata a con quién se comparte.
+
+## C8. Iniciativa: Caducidad de grupos de Microsoft 365 (n.º 48 del catálogo)
+
+Configura y vigila la directiva de caducidad de los grupos de Microsoft 365 y Teams para que los grupos abandonados se eliminen solos y los activos se renueven sin molestar.
+
+### C8.1 Qué hace y para qué sirve
+
+Teams y los grupos de Microsoft 365 se crean con facilidad y casi nunca se cierran. Entra tiene una directiva de caducidad: si un grupo no tiene actividad, se pide al owner que lo renueve y, si no lo hace, se elimina (con 30 días para recuperarlo). Los grupos con actividad se renuevan solos. Esta iniciativa configura esa directiva, vigila los grupos que van a caducar sin owner que pueda renovarlos, avisa a los responsables y permite recuperar los que se borraron por error. Sirve para que el número de grupos no crezca sin límite y para conservar solo los que se usan.
+
+### C8.2 Cómo se podría agentizar
+
+El agente avisa a los owners con información útil: qué contiene el grupo, cuándo fue la última actividad y quién lo usa, para que decidan con criterio. También atiende peticiones de recuperación de grupos eliminados. Ampliar la directiva a todos los grupos lo decide una persona.
+
+### C8.3 Pasos para hacerlo realidad
+
+**Fase 1. Diseño**
+
+1. Acordar la vida del grupo (180 o 365 días), el alcance (empezar con grupos seleccionados y después todos) y la dirección alternativa para grupos sin owner.
+2. Excluir los grupos críticos (organizativos, de dirección) y documentar las excepciones.
+
+**Fase 2. Configuración**
+
+1. `New-MgGroupLifecyclePolicy -GroupLifetimeInDays 180 -ManagedGroupTypes Selected -AlternateNotificationEmails {buzonIdentidad}`.
+2. Añadir los grupos del piloto con `Add-MgGroupToLifecyclePolicy`.
+3. Tras el piloto, cambiar a `All` con `Update-MgGroupLifecyclePolicy`.
+
+**Fase 3. Vigilancia**
+
+1. Conceder a la identidad administrada Group.Read.All y Reports.Read.All.
+2. Runbook semanal: `Get-MgGroup -All -Filter "groupTypes/any(c:c eq 'Unified')" -Property id,displayName,expirationDateTime,renewedDateTime`.
+3. Marcar los que caducan en 30 días y no tienen owner activo (enlazar con la iniciativa C3).
+4. Actividad: `Get-MgReportOffice365GroupActivityDetail -Period D90` para saber si se usan.
+
+**Fase 4. Avisos y recuperación**
+
+1. Avisar al owner o al responsable del departamento con un resumen de la actividad del grupo.
+2. Para grupos eliminados por caducidad, listar con `Get-MgDirectoryDeletedItemAsGroup` y restaurar con `Restore-MgDirectoryDeletedItem` si alguien lo pide en los 30 días.
+
+**Fase 5. Capa de agente**
+
+1. El agente prepara el resumen de actividad y lo explica al owner.
+2. Atiende peticiones de recuperación y comprueba que el solicitante era miembro.
+
+### C8.4 Qué se necesita
+
+- Graph: Directory.ReadWrite.All para configurar la directiva (una vez); Group.Read.All y Reports.Read.All para vigilar; Group.ReadWrite.All para restaurar.
+- Buzón alternativo para grupos sin owner.
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Licencia: P1 para todos los miembros de los grupos afectados.
+
+### C8.5 Problema
+
+Teams y grupos abandonados se acumulan con información sensible, miembros que ya no deberían estar y sitios de SharePoint que nadie gestiona. Cerrarlos a mano exige revisar uno a uno.
+
+### C8.6 Solución propuesta
+
+1. Configurar la caducidad por actividad, primero en piloto.
+2. Vigilar los grupos que caducan sin owner.
+3. Avisar con información útil para decidir.
+4. Recuperar los eliminados por error.
+
+### C8.7 Automatización frente a agentización
+
+La caducidad es una función nativa: la iniciativa solo la configura y vigila (nivel 2). El agente aporta contexto a los owners y atiende recuperaciones.
+
+### C8.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Directory.ReadWrite.All | Uso puntual de configuración | Crear la directiva |
+| Graph Group.Read.All, Reports.Read.All | Lectura | Vigilancia |
+| Graph Group.ReadWrite.All | Con aprobación | Restaurar |
+| Licencias | P1 | Caducidad de grupos |
+
+### C8.9 Riesgos
+
+- **Eliminar un grupo activo**. Mitigación: la renovación por actividad y 30 días de recuperación.
+- **Grupos sin owner**. Mitigación: dirección alternativa e iniciativa C3.
+- **Actividad no detectada**: por ejemplo grupos usados solo para correo. Mitigación: piloto y excepciones.
+
+### C8.10 Valor
+
+- Número de grupos bajo control.
+- Menos información en espacios abandonados.
+- Owners que deciden con datos.
 
 
 ---

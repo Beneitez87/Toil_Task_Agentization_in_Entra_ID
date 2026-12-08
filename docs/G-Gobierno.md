@@ -1,6 +1,6 @@
 # G. Gobierno y operaciones
 
-Más allá de la seguridad, la administración de identidades genera trabajo de gestión: licencias, solicitudes, revisiones periódicas, evidencias para auditoría. Estas cinco iniciativas lo convierten en procesos que funcionan solos y dejan rastro.
+Más allá de la seguridad, la administración de identidades genera trabajo de gestión: licencias, solicitudes, revisiones periódicas, evidencias para auditoría. Estas siete iniciativas lo convierten en procesos que funcionan solos y dejan rastro.
 
 ## G1. Iniciativa: Licencias (n.º 8 del catálogo)
 
@@ -443,6 +443,187 @@ Generar y archivar evidencias es automatización (nivel 1). El agente redacta el
 - Preparar una auditoría pasa de días a minutos.
 - Problemas detectados con meses de antelación, no la semana de la auditoría.
 - Una visión continua del estado de la identidad para dirección.
+
+## G6. Iniciativa: Tickets repetitivos de identidad (n.º 57 del catálogo)
+
+Analiza los tickets de soporte relacionados con identidad, identifica los repetitivos y los resuelve con autoservicio o con un agente que ejecuta acciones seguras.
+
+### G6.1 Qué hace y para qué sirve
+
+Una parte grande del toil de identidad llega por el gestor de tickets: contraseñas, MFA, accesos a grupos, licencias, invitados, bloqueos. Muchos son siempre iguales y se resuelven con los mismos pasos. Esta iniciativa clasifica los tickets de los últimos meses, mide cuáles son los más frecuentes y cuánto tiempo consumen, y para cada tipo decide si se elimina con autoservicio (SSPR, My Access, My Groups), con una automatización que lo resuelve sola o con un agente que conversa con el usuario y ejecuta la acción segura. Sirve para atacar el toil por donde realmente entra y medir cuánto se ahorra.
+
+### G6.2 Cómo se podría agentizar
+
+El agente es el centro de la iniciativa: en Teams o en el portal de soporte entiende la petición, comprueba la identidad del usuario, responde con la guía interna o ejecuta acciones seguras a través de runbooks (desbloquear, enviar un TAP, pedir un paquete de acceso), y deriva a una persona lo que no puede resolver, con el caso ya resumido.
+
+### G6.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos del gestor de tickets**
+
+1. Exportar 6 a 12 meses de tickets del gestor (ServiceNow, Jira Service Management u otro) por su API, con credencial guardada en Key Vault.
+2. Quedarse con las colas de identidad y anonimizar los datos personales que no hagan falta.
+
+**Fase 2. Clasificación**
+
+1. Clasificar cada ticket por tipo con Azure OpenAI (contraseña, MFA, acceso a aplicación, grupo, licencia, invitado, bloqueo de AD, otros), validando una muestra a mano.
+2. Calcular volumen, tiempo medio de resolución y tiempo total por tipo.
+3. Priorizar los tipos que suman más horas.
+
+**Fase 3. Decisión por tipo**
+
+1. Autoservicio: SSPR con escritura diferida, My Access para paquetes de acceso, My Groups para grupos con owner.
+2. Automatización: runbooks ya existentes de otras iniciativas (E5 para MFA, H2 para desbloqueos, G2 para accesos).
+3. Agente: tipos que requieren conversación o comprobaciones.
+
+**Fase 4. Agente de soporte**
+
+1. Copilot Studio con la base de conocimiento interna como fuente.
+2. Acciones conectadas a runbooks mediante Power Automate o webhooks, siempre con verificación de identidad previa.
+3. Derivación a una persona con el ticket creado y el resumen de la conversación.
+
+**Fase 5. Medición**
+
+1. Panel mensual: tickets por tipo antes y después, porcentaje resuelto sin intervención humana y satisfacción del usuario.
+2. Revisar cada mes las conversaciones fallidas para mejorar el agente.
+
+**Fase 6. Reglas del agente**
+
+1. Solo acciones de bajo riesgo y reversibles; nunca sobre cuentas privilegiadas.
+2. Todo queda registrado en el ticket.
+
+### G6.4 Qué se necesita
+
+- API del gestor de tickets con credencial en Key Vault.
+- Azure OpenAI para la clasificación (sección Plataforma base).
+- Copilot Studio y Power Automate.
+- Runbooks de las iniciativas E5, H2 y G2.
+- Licencia: según las iniciativas reutilizadas; Copilot Studio.
+
+### G6.5 Problema
+
+El equipo de identidad dedica horas cada semana a tickets que se resuelven siempre igual. Nadie mide cuáles son ni cuánto cuestan, así que tampoco se prioriza eliminarlos.
+
+### G6.6 Solución propuesta
+
+1. Medir los tipos de ticket y su coste.
+2. Eliminar con autoservicio lo que se pueda.
+3. Automatizar lo repetitivo.
+4. Poner un agente delante de lo que necesita conversación.
+
+### G6.7 Automatización frente a agentización
+
+La clasificación y la medición usan IA de forma auxiliar. La atención al usuario es plenamente agentizable, con acciones limitadas a runbooks seguros.
+
+### G6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| API del gestor de tickets | Lectura y creación | Datos y derivación |
+| Azure OpenAI | Cognitive Services OpenAI User | Clasificación |
+| Runbooks existentes | Permisos de cada iniciativa | Acciones |
+| Licencias | Copilot Studio | Agente |
+
+### G6.9 Riesgos
+
+- **Agente que actúa sobre la persona equivocada**. Mitigación: verificación de identidad antes de cualquier acción.
+- **Datos personales en los tickets**. Mitigación: anonimizar y limitar la retención.
+- **Expectativas excesivas**. Mitigación: empezar por los dos o tres tipos más frecuentes.
+
+### G6.10 Valor
+
+- Toil eliminado donde realmente se genera.
+- Respuesta inmediata para el usuario.
+- Ahorro medido en horas.
+
+## G7. Iniciativa: Cambios y retiradas anunciados por Microsoft (n.º 58 del catálogo)
+
+Lee cada día el Centro de mensajes y el estado del servicio de Microsoft 365, filtra lo que afecta a Entra ID, evalúa el impacto en el tenant y lo convierte en tareas con fecha.
+
+### G7.1 Qué hace y para qué sirve
+
+Microsoft cambia Entra ID constantemente: retira módulos de PowerShell, cambia valores predeterminados, impone MFA en portales de administración, retira métodos de autenticación. Cada cambio llega como un mensaje más en el Centro de mensajes, entre cientos, y es fácil enterarse cuando ya ha roto algo. Esta iniciativa lee esos mensajes por la API, filtra los de identidad, comprueba si afectan al tenant (por ejemplo, si algún runbook sigue usando un módulo que se retira) y crea una tarea con la fecha límite. También avisa de las incidencias de servicio de Entra en curso. Sirve para adelantarse a los cambios en lugar de sufrirlos.
+
+### G7.2 Cómo se podría agentizar
+
+El agente lee cada mensaje, lo resume en dos líneas, evalúa si afecta al tenant consultando la configuración real (scripts del repositorio, directivas, métodos habilitados) y propone las acciones. Durante una incidencia de servicio, redacta el aviso a los usuarios.
+
+### G7.3 Pasos para hacerlo realidad
+
+**Fase 1. Permisos**
+
+1. Conceder a la identidad administrada ServiceMessage.Read.All y ServiceHealth.Read.All.
+2. Reutilizar el canal de Teams y Azure OpenAI de la plataforma (sección Plataforma base).
+
+**Fase 2. Lectura diaria**
+
+1. Runbook: `Get-MgServiceAnnouncementMessage -All -Filter "lastModifiedDateTime ge {ayer}"`.
+2. Filtrar por `services` que contengan Microsoft Entra, Identity Service o Microsoft 365 suite, y por palabras clave (authentication, conditional access, PowerShell, retirement).
+3. Guardar en la tabla `MensajesMicrosoft` con `actionRequiredByDateTime`.
+
+**Fase 3. Evaluación de impacto**
+
+1. Buscar en el repositorio de runbooks referencias a lo que se retira (por ejemplo módulos AzureAD o MSOnline, versiones de API).
+2. Comprobar la configuración afectada en el tenant (métodos de autenticación habilitados, directivas, aplicaciones con permisos heredados).
+3. Clasificar: afecta, no afecta o no se puede saber.
+
+**Fase 4. Tareas**
+
+1. Crear un elemento de trabajo por mensaje que afecta (Azure DevOps o Planner), con fecha límite y responsable.
+2. Resumen semanal en Teams con los cambios de la semana y las fechas próximas.
+
+**Fase 5. Incidencias de servicio**
+
+1. Cada 15 minutos: `Get-MgServiceAnnouncementIssue -Filter "isResolved eq false"` para los servicios de identidad.
+2. Aviso inmediato a Teams y propuesta de mensaje para los usuarios.
+
+**Fase 6. Capa de agente**
+
+1. El agente resume y evalúa el impacto de cada mensaje.
+2. Las tareas las revisa el responsable de identidad.
+
+### G7.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: ServiceMessage.Read.All, ServiceHealth.Read.All.
+- Acceso de lectura al repositorio de runbooks.
+- Azure OpenAI para los resúmenes.
+- Licencia: Free.
+
+### G7.5 Problema
+
+Los cambios de Microsoft se descubren cuando algo deja de funcionar: un script que usaba un módulo retirado, administradores bloqueados por la MFA obligatoria. El Centro de mensajes tiene demasiado volumen para leerlo a mano.
+
+### G7.6 Solución propuesta
+
+1. Leer cada día los mensajes y filtrar los de identidad.
+2. Evaluar el impacto en el tenant.
+3. Convertirlos en tareas con fecha.
+4. Avisar de las incidencias de servicio en curso.
+
+### G7.7 Automatización frente a agentización
+
+La lectura y el filtrado son automatización (nivel 1). El resumen y la evaluación de impacto son agentizables, porque exigen entender el mensaje y compararlo con el entorno.
+
+### G7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph ServiceMessage.Read.All | Centro de mensajes | Cambios |
+| Graph ServiceHealth.Read.All | Estado del servicio | Incidencias |
+| Repositorio | Lectura | Evaluar impacto |
+| Licencias | Free | APIs de Microsoft 365 |
+
+### G7.9 Riesgos
+
+- **Evaluación de impacto errónea**. Mitigación: revisión humana de los mensajes marcados como no afecta con fecha próxima.
+- **Ruido**. Mitigación: filtros por servicio y palabras clave.
+- **Dependencia de la redacción de Microsoft**. Mitigación: el enlace al mensaje original acompaña siempre al resumen.
+
+### G7.10 Valor
+
+- Ningún cambio de Microsoft por sorpresa.
+- Tareas con fecha antes de la fecha límite.
+- Comunicación rápida durante incidencias.
 
 
 ---

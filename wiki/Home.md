@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-Proponemos un catálogo de cuarenta iniciativas, agrupadas en ocho categorías, que eliminan trabajo manual y repetitivo (toil) en Entra ID y en AD, para elegir las que mejor encajen con las prioridades y licencias de la organización. Recomendamos empezar por la más barata y de valor más visible: avisar a cada owner antes de que caduque el secreto o certificado de su aplicación. Todas reutilizan la misma base técnica (Azure Automation, identidad administrada y Microsoft Graph), de modo que la primera paga la plataforma de las siguientes.
+Proponemos un catálogo de sesenta iniciativas, agrupadas en ocho categorías, que eliminan trabajo manual y repetitivo (toil) en Entra ID y en AD, para elegir las que mejor encajen con las prioridades y licencias de la organización. Recomendamos empezar por la más barata y de valor más visible: avisar a cada owner antes de que caduque el secreto o certificado de su aplicación. Todas reutilizan la misma base técnica (Azure Automation, identidad administrada y Microsoft Graph), de modo que la primera paga la plataforma de las siguientes.
 
 Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor duradero: revisar listas, perseguir a responsables, copiar datos de un portal a un correo. Entra ID es el mejor punto de partida porque todo se expone por una sola API (Graph), mientras que en AD on-premises cada tarea exige servidores, módulos y credenciales locales.
 
@@ -15,41 +15,61 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 11. Solicitudes de consentimiento | A. Aplicaciones | Media | Alta | Free | Bajo | Medio |
 | 12. Higiene de configuración de apps | A. Aplicaciones | Alta | Media | Free | Bajo | Medio |
 | 13. Credenciales añadidas a apps | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
+| 41. Certificados de firma SAML | A. Aplicaciones | Alta | Media | Free | Bajo | Alto |
+| 42. Apps y service principals sin owner | A. Aplicaciones | Alta | Alta | Free | Bajo | Alto |
+| 43. De secretos a federación de identidades | A. Aplicaciones | Media | Media | Free (Workload ID Premium para restringir) | Medio | Alto |
 | 2. Cuentas inactivas e invitados | B. Ciclo de vida | Alta | Media | P1 | Medio | Alto |
 | 6. Bajas de empleados | B. Ciclo de vida | Muy alta | Baja | Free | Medio a alto | Muy alto |
 | 14. Altas de empleados | B. Ciclo de vida | Muy alta | Baja | P1 | Medio a alto | Alto |
 | 15. Cambios de puesto | B. Ciclo de vida | Media | Alta | P1 | Medio | Alto |
 | 16. Calidad de datos del directorio | B. Ciclo de vida | Media | Alta | Free | Bajo | Medio |
+| 44. Cuentas no personales | B. Ciclo de vida | Alta | Media | Free | Bajo | Alto |
+| 45. Ausencias largas y recontrataciones | B. Ciclo de vida | Alta | Media | P1 (ID Governance para Lifecycle Workflows) | Medio | Medio |
 | 17. Invitados con patrocinador | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
 | 18. Acceso entre organizaciones | C. Grupos y externos | Media | Media | Free | Bajo | Medio |
 | 19. Grupos y Teams sin owner | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
 | 20. Errores en grupos dinámicos | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
 | 21. Nomenclatura y clasificación | C. Grupos y externos | Media | Alta | P1 | Medio | Bajo a medio |
+| 46. Grupos vacíos o sin uso | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
+| 47. Dominios e invitaciones B2B | C. Grupos y externos | Media | Alta | Free | Bajo | Medio |
+| 48. Caducidad de grupos de Microsoft 365 | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
 | 3. Roles privilegiados y grupos | D. Privilegios | Media | Media | P2 | Medio | Alto |
 | 22. Cuentas de emergencia | D. Privilegios | Muy alta | Baja | P1 | Bajo | Alto |
 | 23. Activaciones de PIM | D. Privilegios | Media | Alta | P2 | Bajo | Medio |
 | 24. Roles personalizados y unidades administrativas | D. Privilegios | Media | Media | P1 | Bajo | Medio |
 | 25. Cuentas de administración dedicadas | D. Privilegios | Media | Media | P1 | Medio | Alto |
+| 49. Roles privilegiados de Azure | D. Privilegios | Media | Media | P2 | Medio | Alto |
+| 50. Service principals con privilegios de directorio | D. Privilegios | Alta | Media | Free | Bajo | Muy alto |
 | 4. Acceso condicional | E. Autenticación | Media | Alta | P1 + Security Copilot | Bajo a medio | Medio a alto |
 | 26. Campaña de registro de MFA | E. Autenticación | Alta | Media | P1 | Bajo | Alto |
 | 27. Migración a passkeys | E. Autenticación | Media | Media | Free | Medio | Muy alto |
 | 28. Ubicaciones con nombre | E. Autenticación | Media | Media | P1 | Bajo | Medio |
 | 29. Restablecimiento verificado de MFA | E. Autenticación | Alta | Alta | Free | Medio | Alto |
+| 51. Autenticación heredada | E. Autenticación | Alta | Media | Free (P1 para acceso condicional) | Medio | Alto |
+| 52. Excepciones temporales de acceso condicional | E. Autenticación | Alta | Media | P1 (P2 o ID Governance para caducidad nativa) | Bajo | Alto |
+| 53. Windows Hello for Business | E. Autenticación | Media | Media | Free (Intune para la directiva) | Medio | Alto |
 | 10. Usuarios de riesgo | F. Protección | Media | Alta | P2 | Medio | Alto |
 | 30. Password spray | F. Protección | Alta | Media | P1 | Medio | Alto |
 | 31. Consentimientos OAuth sospechosos | F. Protección | Alta | Alta | Free | Medio | Alto |
 | 32. Recomendaciones y Secure Score | F. Protección | Alta | Media | Free | Bajo | Medio |
 | 33. Dispositivos obsoletos o sospechosos | F. Protección | Alta | Media | Free | Bajo | Medio |
+| 54. Identidades de carga de trabajo anómalas | F. Protección | Alta | Alta | P1 (Workload ID Premium para riesgo y acceso condicional) | Medio | Alto |
+| 55. Robo de tokens y sesiones | F. Protección | Media | Alta | P2 | Medio | Muy alto |
+| 56. Contención de cuentas comprometidas | F. Protección | Alta | Media | Free (P2 para riesgo) | Medio | Muy alto |
 | 8. Licencias | G. Gobierno | Alta | Media | P1 | Bajo | Alto |
 | 9. Solicitudes de acceso | G. Gobierno | Media | Alta | ID Governance + Copilot Studio | Alto | Alto |
 | 34. Revisiones de acceso | G. Gobierno | Alta | Media | P2 o ID Governance | Bajo | Medio |
 | 35. Control de deriva de configuración | G. Gobierno | Alta | Media | Free | Medio | Alto |
 | 36. Informes de cumplimiento | G. Gobierno | Alta | Alta | Según indicadores | Medio | Alto |
+| 57. Tickets repetitivos de identidad | G. Gobierno | Media | Alta | Free + Copilot Studio | Medio | Alto |
+| 58. Cambios anunciados por Microsoft | G. Gobierno | Alta | Alta | Free | Bajo | Alto |
 | 7. Salud de la sincronización | H. AD e híbrido | Alta | Media | Free | Bajo | Medio |
 | 37. Bloqueos de cuenta en AD | H. AD e híbrido | Alta | Alta | Sin licencia de Entra | Medio | Alto |
 | 38. Equipos y cuentas obsoletos en AD | H. AD e híbrido | Muy alta | Baja | Sin licencia de Entra | Bajo | Medio |
 | 39. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Medio | Muy alto |
 | 40. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Sin licencia de Entra | Medio | Muy alto |
+| 59. Agentes y servicios híbridos | H. AD e híbrido | Alta | Media | P1 | Bajo | Alto |
+| 60. Directivas de grupo (GPO) | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Bajo | Alto |
 
 Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. «Free» significa que basta con la edición gratuita de Entra ID.
 
@@ -171,15 +191,15 @@ Las fechas son orientativas y dependen de la disponibilidad del equipo; la secue
 
 | Licencia o recurso | Iniciativas que lo necesitan | Comentario |
 | --- | --- | --- |
-| Entra ID Free | 1, 6, 7, 11, 12, 16, 17, 18, 27, 29, 31, 32, 33, 35 | Suficiente para el piloto y para buena parte del catálogo |
-| Entra ID P1 | 2, 4, 5, 8, 13, 14, 15, 19, 20, 21, 22, 24, 25, 26, 28, 30 | Actividad de inicio de sesión, acceso condicional, grupos dinámicos y exportación de registros; probablemente ya disponible |
-| Entra ID P2 | 3, 10, 23, 34 (y 25 si se usa PIM) | PIM, ID Protection y revisiones de acceso |
-| Microsoft Entra ID Governance | 9, 34 (y 2, 6, 14, 15, 17 si se usan Lifecycle Workflows o revisiones avanzadas) | Paquetes de acceso, flujos de ciclo de vida y gobierno avanzado |
+| Entra ID Free | 1, 6, 7, 11, 12, 16, 17, 18, 27, 29, 31, 32, 33, 35, 41, 42, 43, 44, 46, 47, 50, 51, 53, 56, 57, 58 | Suficiente para el piloto y para buena parte del catálogo |
+| Entra ID P1 | 2, 4, 5, 8, 13, 14, 15, 19, 20, 21, 22, 24, 25, 26, 28, 30, 45, 48, 52, 54, 59 | Actividad de inicio de sesión, acceso condicional, grupos dinámicos y exportación de registros; probablemente ya disponible |
+| Entra ID P2 | 3, 10, 23, 34, 49, 55 (y 25 si se usa PIM; 52 con PIM para grupos) | PIM, ID Protection y revisiones de acceso |
+| Microsoft Entra ID Governance | 9, 34 (y 2, 6, 14, 15, 17 si se usan Lifecycle Workflows o revisiones avanzadas; 45 y 52 opcionales) | Paquetes de acceso, flujos de ciclo de vida y gobierno avanzado |
 | Suscripción de Azure | Todas | Automation Account, Hybrid Runbook Worker, Log Analytics y, en su caso, Logic Apps |
-| Log Analytics o Microsoft Sentinel | 13, 22, 30, 31, 37, 39, 40 | Alertas casi en tiempo real; coste por volumen ingerido |
+| Log Analytics o Microsoft Sentinel | 13, 22, 30, 31, 37, 39, 40, 43, 47, 50, 51, 54, 55, 60 | Alertas casi en tiempo real; coste por volumen ingerido |
 | Security Copilot (SCU) | 4 (y 10 si se usa el agente de Microsoft) | Incluido parcialmente con Microsoft 365 E5 |
-| Copilot Studio | 9 y cualquier agente conversacional (26, 27, 29, 37) | Plataforma de agentes en Teams |
-| Otros | 29 (Verified ID), 37 y 39 (Defender for Identity, opcional), 21 (Purview) | Según el licenciamiento existente |
+| Copilot Studio | 9, 57 y cualquier agente conversacional (26, 27, 29, 37, 52) | Plataforma de agentes en Teams |
+| Otros | 29 (Verified ID), 37 y 39 (Defender for Identity, opcional), 21 (Purview), 43 y 54 (Workload ID Premium), 53 (Intune) | Según el licenciamiento existente |
 
 ### Riesgos transversales
 

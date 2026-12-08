@@ -1,6 +1,6 @@
 # F. Protección y respuesta
 
-Prevenir no basta: hay que detectar a tiempo y responder con criterio. Estas cinco iniciativas convierten las señales que Entra ya genera en investigaciones rápidas y en mejoras continuas de la postura de seguridad.
+Prevenir no basta: hay que detectar a tiempo y responder con criterio. Estas ocho iniciativas convierten las señales que Entra ya genera en investigaciones rápidas y en mejoras continuas de la postura de seguridad.
 
 ## F1. Iniciativa: Usuarios de riesgo (n.º 10 del catálogo)
 
@@ -450,6 +450,280 @@ La limpieza por inactividad es automatización de nivel 4 sobre casos acotados y
 - Un inventario de dispositivos fiable, base del acceso condicional por dispositivo.
 - Detección de dispositivos registrados con fines de persistencia.
 - Informes de cumplimiento que reflejan la realidad.
+
+## F6. Iniciativa: Comportamiento anómalo de identidades de carga de trabajo (n.º 54 del catálogo)
+
+Vigila los inicios de sesión de los service principals y detecta cambios de comportamiento (IP nuevas, países nuevos, recursos nuevos), con contención aprobada si una aplicación parece comprometida.
+
+### F6.1 Qué hace y para qué sirve
+
+Las aplicaciones también inician sesión y también se pueden comprometer: un secreto filtrado permite a un atacante actuar como la aplicación, con todos sus permisos y sin MFA. Pero pocas organizaciones vigilan esos inicios de sesión. Esta iniciativa construye la línea base de comportamiento de cada service principal (desde qué IP, a qué recursos, a qué horas, con qué tipo de credencial) y alerta cuando cambia. Con la licencia adecuada, usa además la detección de riesgo de identidades de carga de trabajo y el acceso condicional para limitarlas a sus IP conocidas. Sirve para detectar a tiempo el uso de credenciales robadas de aplicaciones.
+
+### F6.2 Cómo se podría agentizar
+
+El agente investiga cada alerta: comprueba si coincide con un despliegue reciente, un cambio de proveedor o un nuevo entorno, consulta al owner y resume el caso. Si parece un compromiso, propone la contención (deshabilitar el service principal y retirar credenciales), que aprueba seguridad.
+
+### F6.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos**
+
+1. Confirmar que ServicePrincipalSignInLogs y ManagedIdentitySignInLogs llegan a Log Analytics.
+2. Conceder a la identidad administrada Application.Read.All y, con Workload ID Premium, IdentityRiskyServicePrincipal.Read.All.
+
+**Fase 2. Línea base**
+
+1. Consulta KQL de 30 días: por `ServicePrincipalId`, conjunto de IP, países, recursos (`ResourceDisplayName`) y tipos de credencial.
+2. Guardar la línea base en una tabla personalizada de Log Analytics y renovarla cada semana.
+
+**Fase 3. Detección**
+
+1. Alerta cada hora: inicio de sesión correcto desde una IP o país fuera de la línea base.
+2. Alerta: acceso a un recurso nuevo (por ejemplo, Graph cuando antes solo usaba Key Vault).
+3. Alerta: uso de una credencial añadida recientemente (cruzar con la iniciativa A5).
+4. Con Workload ID Premium: `Get-MgRiskyServicePrincipal -Filter "riskState eq 'atRisk'"` y sus detecciones.
+
+**Fase 4. Contención con aprobación**
+
+1. Tarjeta en Teams con el caso para seguridad.
+2. Al aprobar: `Update-MgServicePrincipal -AccountEnabled:$false` y retirada de las credenciales sospechosas con `Remove-MgApplicationPassword` o `Remove-MgApplicationKey`.
+3. Revisar en los registros de auditoría qué hizo la aplicación durante la ventana sospechosa.
+
+**Fase 5. Prevención**
+
+1. Con Workload ID Premium, directiva de acceso condicional para identidades de carga de trabajo que bloquea los service principals de un solo tenant fuera de sus ubicaciones conocidas.
+2. Migrar secretos a federación (iniciativa A8).
+
+**Fase 6. Capa de agente**
+
+1. El agente investiga cada alerta con el owner y resume el caso.
+2. La contención la aprueba seguridad.
+
+### F6.4 Qué se necesita
+
+- Log Analytics con ServicePrincipalSignInLogs (exige P1 para exportar).
+- Graph: Application.Read.All; IdentityRiskyServicePrincipal.Read.All con Workload ID Premium; Application.ReadWrite.All para la contención.
+- Licencia: P1; Microsoft Entra Workload ID Premium para riesgo y acceso condicional de identidades de carga de trabajo.
+
+### F6.5 Problema
+
+Un secreto de aplicación filtrado da acceso sin MFA y con permisos amplios, y casi nadie mira los inicios de sesión de las aplicaciones. El compromiso puede durar meses.
+
+### F6.6 Solución propuesta
+
+1. Construir la línea base de cada service principal.
+2. Alertar de cambios de IP, país, recurso o credencial.
+3. Contener con aprobación.
+4. Restringir con acceso condicional y eliminar secretos.
+
+### F6.7 Automatización frente a agentización
+
+La línea base y las alertas son automatización (nivel 2). La investigación es agentizable. La contención la aprueba una persona.
+
+### F6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Log Analytics | ServicePrincipalSignInLogs | Detección |
+| Graph IdentityRiskyServicePrincipal.Read.All | Con Workload ID Premium | Riesgo |
+| Graph Application.ReadWrite.All | Identidad separada y con aprobación | Contención |
+| Licencias | P1; Workload ID Premium | Riesgo y acceso condicional |
+
+### F6.9 Riesgos
+
+- **Falsos positivos por despliegues legítimos**. Mitigación: consulta al owner antes de contener.
+- **Deshabilitar una aplicación crítica**. Mitigación: aprobación y vuelta atrás inmediata.
+- **Coste de ingesta**. Mitigación: retención ajustada.
+
+### F6.10 Valor
+
+- Detección temprana de credenciales de aplicación robadas.
+- Contención rápida y controlada.
+- Aplicaciones limitadas a sus ubicaciones conocidas.
+
+## F7. Iniciativa: Robo de tokens y sesiones (adversary in the middle) (n.º 55 del catálogo)
+
+Responde de forma coordinada a las detecciones de robo de tokens y de ataques de intermediario, y despliega los controles que hacen inútil un token robado.
+
+### F7.1 Qué hace y para qué sirve
+
+Los ataques de phishing modernos ya no roban solo la contraseña: un proxy intermedio captura la cookie de sesión después de que el usuario complete la MFA, y el atacante la reutiliza desde otro sitio. ID Protection detecta parte de estos ataques (token anómalo, anomalía del emisor del token, ataque de intermediario), pero la respuesta exige varios pasos en poco tiempo. Esta iniciativa automatiza esa respuesta (revocar sesiones, restablecer la contraseña, revisar métodos de MFA añadidos, reglas de buzón y consentimientos) y despliega los controles preventivos: dispositivo conforme, protección de tokens y evaluación continua de acceso. Sirve para que un token robado deje de ser una puerta abierta.
+
+### F7.2 Cómo se podría agentizar
+
+El agente reconstruye lo que hizo el atacante con la sesión robada (accesos, reglas de reenvío creadas, métodos de MFA añadidos, archivos descargados) y redacta el informe del incidente. Propone las acciones de limpieza, que aprueba seguridad.
+
+### F7.3 Pasos para hacerlo realidad
+
+**Fase 1. Datos y permisos**
+
+1. Confirmar que RiskyUsers, UserRiskEvents, SignInLogs y AuditLogs llegan a Log Analytics; si se usa Defender XDR, conectar sus alertas.
+2. Conceder a la identidad administrada IdentityRiskEvent.Read.All, IdentityRiskyUser.ReadWrite.All, User.RevokeSessions.All y UserAuthenticationMethod.ReadWrite.All.
+
+**Fase 2. Detección**
+
+1. KQL sobre `AADUserRiskEvents` con `RiskEventType` en `anomalousToken`, `tokenIssuerAnomaly`, `attackerinTheMiddle` y `suspiciousBrowser`.
+2. Alerta inmediata a seguridad con el usuario, la IP y la aplicación.
+
+**Fase 3. Contención con aprobación**
+
+1. `Revoke-MgUserSignInSession` y, si el usuario es sincronizado, restablecer la contraseña en AD desde el Hybrid Runbook Worker.
+2. `Get-MgUserAuthenticationMethod` y eliminar los métodos añadidos durante la ventana del ataque (cruzar con AuditLogs `User registered security info`).
+3. Exchange Online: `Get-InboxRule -Mailbox {usuario}` y eliminar reglas de reenvío o borrado sospechosas; revisar `ForwardingSmtpAddress`.
+4. `Get-MgUserOauth2PermissionGrant` y retirar consentimientos concedidos durante la ventana.
+5. Confirmar el compromiso en ID Protection con `Confirm-MgRiskyUserCompromised`.
+
+**Fase 4. Investigación**
+
+1. Reunir en un informe los inicios de sesión desde la IP del atacante, los accesos a archivos (registro unificado de auditoría) y los correos enviados.
+2. Buscar otros usuarios con inicios de sesión desde la misma IP.
+
+**Fase 5. Prevención**
+
+1. Acceso condicional que exige dispositivo conforme o unido a Entra de forma híbrida para aplicaciones sensibles.
+2. Protección de tokens (control de sesión) para Exchange, SharePoint y Teams en Windows, primero en solo informe.
+3. Evaluación continua de acceso en modo estricto de ubicación para usuarios de alto riesgo.
+4. Métodos resistentes a phishing para administradores (iniciativa E3).
+
+**Fase 6. Capa de agente**
+
+1. El agente reconstruye la actividad del atacante y redacta el informe.
+2. Las acciones de limpieza las aprueba seguridad.
+
+### F7.4 Qué se necesita
+
+- Log Analytics o Sentinel con registros de riesgo, inicio de sesión y auditoría.
+- Graph: IdentityRiskEvent.Read.All, IdentityRiskyUser.ReadWrite.All, User.RevokeSessions.All, UserAuthenticationMethod.ReadWrite.All, DelegatedPermissionGrant.ReadWrite.All.
+- Exchange Online: rol para gestionar reglas de buzón.
+- Licencia: P2 (ID Protection); Intune para dispositivo conforme.
+
+### F7.5 Problema
+
+La MFA no detiene el robo de la sesión. Cuando llega la alerta, la respuesta manual en varios portales tarda horas, y mientras tanto el atacante crea reglas de reenvío y registra sus propios métodos de MFA para volver.
+
+### F7.6 Solución propuesta
+
+1. Detectar las señales de robo de tokens.
+2. Contener en minutos con una secuencia aprobada.
+3. Investigar lo que hizo el atacante.
+4. Desplegar controles que inutilizan los tokens robados.
+
+### F7.7 Automatización frente a agentización
+
+La secuencia de contención es automatización con aprobación (nivel 3). La reconstrucción de la actividad del atacante es claramente agentizable.
+
+### F7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph de riesgo e inicios de sesión | Lectura y confirmación de riesgo | Detección |
+| Graph User.RevokeSessions.All, UserAuthenticationMethod.ReadWrite.All | Identidad separada y con aprobación | Contención |
+| Exchange Online | Reglas de buzón | Limpieza |
+| Licencias | P2; Intune | Detección y prevención |
+
+### F7.9 Riesgos
+
+- **Contener a un usuario por un falso positivo**. Mitigación: aprobación y comunicación con el usuario.
+- **Permisos muy sensibles en la identidad de respuesta**. Mitigación: identidad separada, alertas y uso solo con aprobación.
+- **Protección de tokens incompatible con algunos clientes**. Mitigación: modo solo informe y despliegue por fases.
+
+### F7.10 Valor
+
+- Contención del robo de sesión en minutos.
+- Limpieza completa de la persistencia del atacante.
+- Tokens robados que no sirven fuera del dispositivo.
+
+## F8. Iniciativa: Contención coordinada de cuentas comprometidas (n.º 56 del catálogo)
+
+Un único procedimiento, lanzado con un botón y con aprobación, que corta a la vez el acceso de una cuenta comprometida en Entra, AD, Exchange y los dispositivos, y que se puede deshacer.
+
+### F8.1 Qué hace y para qué sirve
+
+Cuando se sospecha que una cuenta está comprometida, el tiempo importa, y la respuesta implica muchos sistemas: deshabilitar la cuenta en AD (si es sincronizada) y forzar la sincronización, revocar sesiones en Entra, restablecer la contraseña dos veces, retirar métodos de MFA sospechosos, quitar reenvíos del buzón, deshabilitar sus dispositivos y avisar a su responsable. Hecho a mano y de madrugada, siempre se olvida algún paso. Esta iniciativa empaqueta la secuencia completa en un runbook que se lanza desde una tarjeta de Teams con aprobación, registra cada paso y prepara la vuelta atrás. Sirve como botón rojo común para todas las alertas de las iniciativas de la categoría F.
+
+### F8.2 Cómo se podría agentizar
+
+El agente decide qué pasos aplican según el caso (cuenta en la nube o sincronizada, administrador o no, con o sin dispositivos), los presenta para aprobar y, después, redacta el resumen del incidente y la lista de comprobación para devolver el acceso. La aprobación es humana.
+
+### F8.3 Pasos para hacerlo realidad
+
+**Fase 1. Diseño del procedimiento**
+
+1. Acordar con seguridad la secuencia y quién puede aprobar (analista de guardia más responsable de identidad para cuentas privilegiadas).
+2. Definir la vuelta atrás de cada paso.
+
+**Fase 2. Runbook de contención**
+
+1. Parámetros: UserId, motivo, número de incidente.
+2. Si la cuenta es sincronizada (`onPremisesSyncEnabled`): en el Hybrid Runbook Worker, `Disable-ADAccount`, `Set-ADAccountPassword -Reset` dos veces con contraseñas aleatorias y `Start-ADSyncSyncCycle -PolicyType Delta` en el servidor de Entra Connect.
+3. Si es de la nube: `Update-MgUser -AccountEnabled:$false` y restablecimiento de contraseña.
+4. `Revoke-MgUserSignInSession` en todos los casos.
+5. Retirar los métodos de MFA registrados en los últimos 7 días (`Get-MgUserAuthenticationMethod` y AuditLogs).
+6. Dispositivos registrados por el usuario: `Get-MgUserRegisteredDevice` y `Update-MgDevice -AccountEnabled:$false` para los recientes o sospechosos.
+7. Exchange Online: quitar `ForwardingSmtpAddress`, reglas de reenvío y delegaciones añadidas recientemente.
+8. Registrar cada paso con resultado en la tabla `Contenciones`; si un paso falla, seguir con los demás y avisar.
+
+**Fase 3. Lanzamiento**
+
+1. Tarjeta de Teams con el botón Contener, disponible desde las alertas de F1, F2, F3, F6 y F7.
+2. Aprobación en la propia tarjeta; para cuentas privilegiadas, doble aprobación.
+
+**Fase 4. Vuelta atrás**
+
+1. Runbook `Restore-Contencion` que habilita la cuenta, entrega un Temporary Access Pass para registrar métodos nuevos y rehabilita los dispositivos legítimos.
+2. Solo tras el cierre del incidente por seguridad.
+
+**Fase 5. Simulacros**
+
+1. Probar el procedimiento cada trimestre en el tenant de pruebas y medir el tiempo de contención.
+
+**Fase 6. Capa de agente**
+
+1. El agente propone qué pasos aplican y redacta el resumen.
+2. La ejecución siempre necesita aprobación.
+
+### F8.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con una identidad administrada dedicada a la respuesta.
+- Graph: User.ReadWrite.All, User.RevokeSessions.All, UserAuthenticationMethod.ReadWrite.All, Device.ReadWrite.All.
+- Hybrid Runbook Worker con permiso delegado para deshabilitar y restablecer contraseñas, y ejecución en el servidor de Entra Connect para forzar la sincronización.
+- Exchange Online: rol para modificar buzones.
+- Licencia: Free; P2 si se integra con ID Protection.
+
+### F8.5 Problema
+
+La respuesta manual a una cuenta comprometida implica cinco portales y diez pasos. Bajo presión se olvidan pasos, el atacante conserva una vía de entrada y no queda registro claro de lo que se hizo.
+
+### F8.6 Solución propuesta
+
+1. Una secuencia de contención completa y probada.
+2. Lanzamiento desde Teams con aprobación.
+3. Registro de cada paso.
+4. Vuelta atrás preparada.
+
+### F8.7 Automatización frente a agentización
+
+La secuencia es automatización con aprobación (nivel 3). La selección de pasos y el resumen del incidente son agentizables.
+
+### F8.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph de escritura sobre usuarios, métodos y dispositivos | Identidad dedicada y con aprobación | Contención |
+| Delegación en AD | Deshabilitar y restablecer | Cuentas sincronizadas |
+| Exchange Online | Modificar buzones | Reenvíos y reglas |
+| Licencias | Free; P2 opcional | Integración con riesgo |
+
+### F8.9 Riesgos
+
+- **Identidad de respuesta muy poderosa**. Mitigación: identidad dedicada, sin otros usos, con alerta en cada ejecución.
+- **Contener a un directivo por error**. Mitigación: doble aprobación para cuentas sensibles.
+- **Fallo parcial de la secuencia**. Mitigación: cada paso independiente y aviso de los que fallan.
+
+### F8.10 Valor
+
+- Contención completa en minutos.
+- Mismo procedimiento para todas las alertas.
+- Registro auditable de la respuesta.
 
 
 ---

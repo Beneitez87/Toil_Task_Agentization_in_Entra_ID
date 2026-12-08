@@ -1,6 +1,6 @@
 # H. AD on-premises e híbrido
 
-En un entorno híbrido, AD sigue siendo la fuente de autoridad de los usuarios y el lugar donde empieza buena parte del toil y de los riesgos. Estas cinco iniciativas cuidan la sincronización y la higiene de AD. Se ejecutan con Hybrid Runbook Worker en un servidor unido al dominio, con el módulo ActiveDirectory de PowerShell y cuentas con permisos delegados mínimos.
+En un entorno híbrido, AD sigue siendo la fuente de autoridad de los usuarios y el lugar donde empieza buena parte del toil y de los riesgos. Estas siete iniciativas cuidan la sincronización y la higiene de AD. Se ejecutan con Hybrid Runbook Worker en un servidor unido al dominio, con el módulo ActiveDirectory de PowerShell y cuentas con permisos delegados mínimos.
 
 ## H1. Iniciativa: Salud de la sincronización (n.º 7 del catálogo)
 
@@ -443,6 +443,181 @@ La rotación de KRBTGT y las comprobaciones de LAPS son automatización con apro
 - Cierre de ataques de persistencia como el golden ticket.
 - Fin de la contraseña de administrador local compartida.
 - Cuentas de servicio con contraseñas gestionadas y rotadas de forma automática.
+
+## H6. Iniciativa: Salud de los agentes y servicios híbridos (n.º 59 del catálogo)
+
+Vigila los componentes que unen AD con la nube (agentes de autenticación PTA, Cloud Sync, conectores de Application Proxy y la versión de Entra Connect) y avisa antes de que un agente caído o una versión sin soporte corte el servicio.
+
+### H6.1 Qué hace y para qué sirve
+
+Un entorno híbrido depende de varios agentes instalados en servidores propios: los de autenticación de paso (PTA), los de Cloud Sync, los conectores de Application Proxy y el propio Entra Connect, que tiene versiones con fecha de fin de soporte. Si un agente se cae y no hay redundancia, los usuarios no pueden iniciar sesión o las aplicaciones publicadas dejan de responder. Esta iniciativa comprueba cada día el estado de todos esos agentes, que haya al menos dos activos por función, que las versiones estén soportadas y que los certificados de los agentes no caduquen. Sirve para evitar caídas de inicio de sesión que afectan a toda la empresa.
+
+### H6.2 Cómo se podría agentizar
+
+El agente diagnostica la causa probable de un agente inactivo (servidor apagado, servicio parado, problema de red o proxy, certificado caducado) a partir del estado y los registros del servidor, y propone la corrección. Planifica las actualizaciones de versión con su ventana.
+
+### H6.3 Pasos para hacerlo realidad
+
+**Fase 1. Permisos y servidores**
+
+1. Conceder a la identidad administrada Directory.Read.All y, para las API de agentes en beta, OnPremisesPublishingProfiles.ReadWrite.All (solo se usa para leer).
+2. Registrar los servidores de agentes como Hybrid Runbook Workers (vía Azure Arc) o, al menos, instalar Azure Monitor Agent para leer sus eventos.
+
+**Fase 2. Estado de los agentes**
+
+1. Autenticación de paso: `Invoke-MgGraphRequest -Uri "beta/onPremisesPublishingProfiles/passthroughAuthentication/agentGroups?$expand=agents"` y comprobar que hay al menos dos agentes en estado activo.
+2. Application Proxy: `beta/onPremisesPublishingProfiles/applicationProxy/connectorGroups?$expand=members` y comprobar al menos dos conectores activos por grupo.
+3. Cloud Sync: `beta/onPremisesPublishingProfiles/provisioning/agents` y estado de los trabajos de sincronización.
+4. Entra Connect: estado de la última sincronización (iniciativa H1) y alertas de Entra Connect Health.
+
+**Fase 3. Versiones**
+
+1. En cada servidor, leer la versión instalada del agente (por ejemplo, la versión de archivo del ejecutable del servicio) desde el Hybrid Runbook Worker.
+2. Comparar con la página de historial de versiones de Microsoft y con las fechas de fin de soporte de Entra Connect.
+3. Comprobar que la actualización automática está habilitada donde se admite.
+
+**Fase 4. Avisos**
+
+1. Aviso inmediato si una función queda con un solo agente activo o ninguno.
+2. Aviso mensual de versiones próximas a fin de soporte, con la fecha.
+
+**Fase 5. Capa de agente**
+
+1. El agente diagnostica la causa de cada agente inactivo y propone la corrección.
+2. Planifica las actualizaciones con el responsable de los servidores.
+
+### H6.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Directory.Read.All y acceso a las API beta de onPremisesPublishingProfiles.
+- Hybrid Runbook Worker o Azure Monitor Agent en los servidores de agentes.
+- Entra Connect Health.
+- Licencia: P1 (Application Proxy y Connect Health).
+
+### H6.5 Problema
+
+Los agentes híbridos se instalan una vez y se olvidan. Cuando uno cae y era el único activo, nadie puede iniciar sesión o las aplicaciones publicadas dejan de responder, y la causa se busca bajo presión.
+
+### H6.6 Solución propuesta
+
+1. Comprobar cada día el estado de todos los agentes híbridos.
+2. Garantizar redundancia por función.
+3. Vigilar versiones y fin de soporte.
+4. Diagnosticar y corregir los agentes caídos.
+
+### H6.7 Automatización frente a agentización
+
+La comprobación y los avisos son automatización (nivel 2). El diagnóstico de causas es agentizable.
+
+### H6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Directory.Read.All y APIs de publicación local | Lectura del estado de agentes | Vigilancia |
+| Hybrid Runbook Worker | Lectura en los servidores | Versiones y diagnóstico |
+| Licencias | P1 | Application Proxy y Connect Health |
+
+### H6.9 Riesgos
+
+- **APIs en beta que cambian**. Mitigación: aislar las llamadas en un módulo y revisarlas con los cambios de Microsoft (iniciativa G7).
+- **Permiso de escritura en APIs de publicación**. Mitigación: el runbook solo lee y se registra cada llamada.
+- **Servidores sin acceso de gestión**. Mitigación: Azure Arc como requisito.
+
+### H6.10 Valor
+
+- Sin caídas de inicio de sesión por agentes olvidados.
+- Redundancia comprobada a diario.
+- Versiones siempre soportadas.
+
+## H7. Iniciativa: Copia, cambios e higiene de las directivas de grupo (n.º 60 del catálogo)
+
+Hace copia diaria de todas las GPO, detecta y explica cada cambio, y localiza las GPO sin vincular, vacías o con permisos incorrectos.
+
+### H7.1 Qué hace y para qué sirve
+
+Las directivas de grupo siguen configurando la seguridad de todos los equipos del dominio, y un cambio erróneo o malicioso se propaga a miles de equipos en minutos. Aun así, muchas organizaciones no tienen copia de las GPO ni saben quién cambió qué. Esta iniciativa hace copia diaria de todas las GPO, guarda sus informes en Git para ver las diferencias, alerta de cada cambio con quién lo hizo y revisa la higiene: GPO sin vincular, vacías, deshabilitadas o con permisos que impiden su aplicación. Sirve para poder deshacer un cambio en minutos y para que el inventario de GPO no crezca sin control.
+
+### H7.2 Cómo se podría agentizar
+
+El agente explica cada cambio de GPO en lenguaje claro (qué configuración cambió, a qué equipos afecta y si reduce la seguridad) para que el responsable decida si es legítimo. También propone qué GPO se pueden consolidar o retirar.
+
+### H7.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar**
+
+1. Hybrid Runbook Worker con las herramientas de administración de directivas de grupo (módulo GroupPolicy) y una gMSA con permiso de lectura sobre todas las GPO.
+2. Repositorio Git privado para los informes y contenedor de Storage con inmutabilidad para las copias.
+
+**Fase 2. Copia diaria**
+
+1. `Backup-GPO -All -Path {carpetaTemporal}` y subir la carpeta comprimida al contenedor.
+2. `Get-GPOReport -All -ReportType Xml` y guardar un fichero por GPO en el repositorio; el commit diario muestra las diferencias.
+
+**Fase 3. Detección de cambios**
+
+1. GPO cuyo `ModificationTime` (de `Get-GPO -All`) es posterior a la última copia.
+2. Quién lo hizo: auditoría de cambios en el servicio de directorio en los controladores de dominio (evento 5136 sobre objetos `groupPolicyContainer`), recogida con Azure Monitor Agent.
+3. Aviso a Teams con la GPO, el autor y el diff del informe.
+
+**Fase 4. Higiene mensual**
+
+1. GPO sin vincular: GPO cuyo informe XML no tiene `LinksTo`.
+2. GPO vacías o con ambas partes (usuario y equipo) deshabilitadas.
+3. GPO sin permiso de lectura para Authenticated Users o Domain Computers, que no se aplican.
+4. Informe al responsable de AD con la propuesta de retirada.
+
+**Fase 5. Restauración**
+
+1. Procedimiento documentado y probado: `Restore-GPO -Name {nombre} -Path {copia}` desde la copia del día anterior.
+
+**Fase 6. Capa de agente**
+
+1. El agente explica cada cambio y su impacto de seguridad.
+2. Propone consolidaciones y retiradas; las decide el responsable de AD.
+
+### H7.4 Qué se necesita
+
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo de lectura sobre las GPO.
+- Módulo GroupPolicy (RSAT).
+- Azure Monitor Agent en los controladores de dominio para el evento 5136.
+- Repositorio Git y Storage Account con inmutabilidad.
+- Licencia: no requiere licencia de Entra.
+
+### H7.5 Problema
+
+Sin copia ni historial de las GPO, un cambio erróneo es difícil de deshacer y un cambio malicioso es difícil de detectar. Con los años se acumulan cientos de GPO sin vincular o vacías que nadie entiende.
+
+### H7.6 Solución propuesta
+
+1. Copia diaria de todas las GPO.
+2. Historial de cambios en Git con autor.
+3. Alerta y explicación de cada cambio.
+4. Revisión mensual de higiene.
+
+### H7.7 Automatización frente a agentización
+
+La copia, el historial y la detección son automatización (nivel 1 y 2). La explicación de cada cambio es agentizable. La restauración y la retirada son decisiones humanas.
+
+### H7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Lectura de GPO | gMSA con permiso de lectura | Copia e informes |
+| Auditoría en los DC | Evento 5136 | Autor del cambio |
+| Edición de GPO | Solo para restaurar, con aprobación | Restauración |
+| Licencias | Ninguna de Entra | AD on-premises |
+
+### H7.9 Riesgos
+
+- **Copias con información sensible**: las GPO pueden contener rutas y configuraciones internas. Mitigación: repositorio privado y acceso restringido.
+- **Restaurar una GPO equivocada**. Mitigación: procedimiento probado y aprobación.
+- **Auditoría no habilitada**. Mitigación: habilitar la auditoría de cambios en el servicio de directorio como requisito.
+
+### H7.10 Valor
+
+- Cualquier GPO restaurable en minutos.
+- Cada cambio con autor y explicación.
+- Inventario de GPO limpio.
 
 
 ---

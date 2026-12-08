@@ -1,6 +1,6 @@
 # D. Privilegios y roles
 
-Una sola cuenta privilegiada comprometida puede bastar para perder el control del tenant. Estas cinco iniciativas mantienen los privilegios al mínimo, vigilan su uso y aseguran que las cuentas que los tienen están bien protegidas.
+Una sola cuenta privilegiada comprometida puede bastar para perder el control del tenant. Estas siete iniciativas mantienen los privilegios al mínimo, vigilan su uso y aseguran que las cuentas que los tienen están bien protegidas.
 
 ## D1. Iniciativa: Roles privilegiados y grupos (n.º 3 del catálogo)
 
@@ -462,6 +462,190 @@ La comprobación del estándar es automatización (nivel 1 y 2). El agente aport
 - Se corta la vía de ataque más habitual hacia los privilegios del tenant.
 - Separación entre el compromiso del dominio de AD y el del tenant.
 - Alineación con las recomendaciones de Microsoft para cuentas privilegiadas.
+
+## D6. Iniciativa: Roles privilegiados en Azure (RBAC) (n.º 49 del catálogo)
+
+Inventaría quién tiene roles de Owner, User Access Administrator y Contributor en grupos de administración y suscripciones de Azure, los pasa a PIM y vigila la elevación de acceso de los administradores globales.
+
+### D6.1 Qué hace y para qué sirve
+
+Los privilegios de Azure se gestionan aparte de los roles de Entra, y suelen estar peor controlados: asignaciones permanentes de Owner a personas que ya cambiaron de puesto, a service principals de proyectos acabados o a grupos que nadie revisa. Además, un administrador global puede elevarse a User Access Administrator en toda la jerarquía de Azure con un clic. Esta iniciativa inventaría las asignaciones privilegiadas en todos los ámbitos, propone pasar las de personas a PIM con activación temporal, detecta las elevaciones de acceso y revisa periódicamente los service principals con permisos altos. Sirve para que la nube de Azure, donde vive también la propia plataforma de automatización, no sea el punto débil.
+
+### D6.2 Cómo se podría agentizar
+
+El agente revisa cada asignación privilegiada con el contexto de uso (registro de actividad de Azure: qué operaciones hace realmente esa identidad) y propone el rol mínimo que bastaría, por ejemplo Contributor en un grupo de recursos en lugar de Owner en la suscripción. Los cambios los aprueba el responsable de la suscripción.
+
+### D6.3 Pasos para hacerlo realidad
+
+**Fase 1. Permisos de lectura**
+
+1. Asignar a la identidad administrada el rol Reader en el grupo de administración raíz (requiere que un administrador eleve temporalmente su acceso o tenga Owner en la raíz).
+2. Conceder en Graph Directory.Read.All para resolver nombres de usuarios, grupos y service principals.
+
+**Fase 2. Inventario**
+
+1. Consulta de Azure Resource Graph (`Search-AzGraph`) sobre `authorizationresources` con `type == "microsoft.authorization/roleassignments"`, uniendo con las definiciones de rol para quedarse con Owner, User Access Administrator, Contributor, Role Based Access Control Administrator y roles personalizados con `Microsoft.Authorization/*/write`.
+2. Resolver cada `principalId` y su tipo (usuario, grupo, service principal) con `Get-MgDirectoryObjectById`.
+3. Expandir los grupos a sus miembros.
+4. Leer las asignaciones elegibles de PIM para recursos de Azure con `Get-AzRoleEligibilitySchedule -Scope {ambito}`.
+
+**Fase 3. Análisis**
+
+1. Marcar asignaciones permanentes a personas en ámbitos altos (raíz, grupo de administración, suscripción).
+2. Marcar service principals con Owner o User Access Administrator.
+3. Marcar identidades sin actividad en el registro de actividad de Azure en 90 días (consulta KQL sobre `AzureActivity` por `Caller`).
+
+**Fase 4. Corrección**
+
+1. Para personas: crear la asignación elegible en PIM (`New-AzRoleEligibilityScheduleRequest`) con MFA, justificación y duración máxima de 8 horas, y quitar la permanente (`Remove-AzRoleAssignment`) tras confirmar.
+2. Para service principals: proponer el rol mínimo y el ámbito mínimo.
+3. Cada cambio con aprobación del responsable de la suscripción.
+
+**Fase 5. Elevación de acceso**
+
+1. Enviar el registro de actividad del directorio de Azure a Log Analytics.
+2. Alerta inmediata en la operación `Microsoft.Authorization/elevateAccess/action`.
+3. Runbook diario que comprueba si alguien conserva la asignación de User Access Administrator en el ámbito raíz `/` y avisa para retirarla.
+
+**Fase 6. Capa de agente**
+
+1. El agente analiza el uso real de cada identidad privilegiada y propone el rol mínimo.
+2. Las correcciones las aprueba el responsable.
+
+### D6.4 Qué se necesita
+
+- Rol Reader en el grupo de administración raíz para la identidad administrada.
+- Graph: Directory.Read.All.
+- Log Analytics con el registro de actividad de Azure.
+- Licencia: P2 para PIM en recursos de Azure.
+
+### D6.5 Problema
+
+Las asignaciones de Owner en Azure se conceden rápido en un proyecto y nunca se retiran. Un service principal con Owner en una suscripción, o un administrador global que se eleva en silencio, puede cambiarlo todo, incluida la plataforma que automatiza la identidad.
+
+### D6.6 Solución propuesta
+
+1. Inventariar las asignaciones privilegiadas en todos los ámbitos.
+2. Pasar las de personas a PIM con activación temporal.
+3. Reducir el rol y el ámbito de los service principals.
+4. Alertar de cada elevación de acceso de un administrador global.
+
+### D6.7 Automatización frente a agentización
+
+El inventario y la alerta son automatización (nivel 1 y 2). La propuesta de rol mínimo es agentizable, porque exige interpretar el uso real. Los cambios los aprueba una persona.
+
+### D6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Azure Reader en la raíz | Lectura de asignaciones | Inventario |
+| Graph Directory.Read.All | Resolver identidades | Inventario |
+| Role Based Access Control Administrator | Por suscripción, con aprobación | Corregir |
+| Licencias | P2 | PIM para Azure |
+
+### D6.9 Riesgos
+
+- **Quitar un permiso que usa una automatización**. Mitigación: análisis de uso y aprobación del responsable.
+- **Bloquearse fuera de una suscripción**. Mitigación: mantener un Owner de emergencia documentado.
+- **Inventario incompleto sin acceso a la raíz**. Mitigación: conceder Reader en la raíz desde el principio.
+
+### D6.10 Valor
+
+- Privilegios de Azure temporales y justificados.
+- Alerta ante cualquier elevación de acceso.
+- Menos service principals con control total.
+
+## D7. Iniciativa: Service principals con roles o permisos de nivel 0 (n.º 50 del catálogo)
+
+Detecta las aplicaciones y service principals que, por roles de directorio o por permisos de Graph, pueden hacerse con el control del tenant, y vigila quién puede modificarlas.
+
+### D7.1 Qué hace y para qué sirve
+
+Los atacantes ya no buscan solo administradores globales: buscan aplicaciones con permisos que equivalen a serlo. Un service principal con el permiso RoleManagement.ReadWrite.Directory puede asignarse cualquier rol; uno con AppRoleAssignment.ReadWrite.All puede concederse cualquier permiso; y quien es owner de esa aplicación puede añadirle una credencial y actuar como ella. Esta iniciativa inventaría las identidades de carga de trabajo con roles de directorio privilegiados o con permisos de Graph de nivel 0, identifica sus owners y quién puede añadir credenciales, y avisa de cualquier asignación nueva. Sirve para cerrar los caminos de escalada de privilegios que no pasan por cuentas de usuario.
+
+### D7.2 Cómo se podría agentizar
+
+El agente reconstruye los caminos de escalada: quién puede modificar esta aplicación, qué puede hacer la aplicación y qué podría conseguir un atacante, y los explica en lenguaje claro. Propone cómo cortar cada camino (quitar un owner, reducir un permiso, aislar la aplicación). Los cambios los aprueba seguridad.
+
+### D7.3 Pasos para hacerlo realidad
+
+**Fase 1. Definir el nivel 0**
+
+1. Roles de directorio privilegiados: Global Administrator, Privileged Role Administrator, Privileged Authentication Administrator, Application Administrator, Cloud Application Administrator, Hybrid Identity Administrator, Conditional Access Administrator, Security Administrator y Exchange Administrator.
+2. Permisos de Graph de nivel 0: RoleManagement.ReadWrite.Directory, AppRoleAssignment.ReadWrite.All, Application.ReadWrite.All, Directory.ReadWrite.All, Policy.ReadWrite.ConditionalAccess, UserAuthenticationMethod.ReadWrite.All, Group.ReadWrite.All y Domain.ReadWrite.All.
+
+**Fase 2. Inventario**
+
+1. Roles: `Get-MgRoleManagementDirectoryRoleAssignment -All -ExpandProperty principal` y quedarse con los de tipo service principal.
+2. Permisos: para cada service principal, `Get-MgServicePrincipalAppRoleAssignment` y comparar el `appRoleId` con los permisos de Graph de nivel 0.
+3. Owners de la aplicación y del service principal (`Get-MgApplicationOwner`, `Get-MgServicePrincipalOwner`).
+4. Credenciales: número de secretos y certificados y su caducidad.
+
+**Fase 3. Caminos de escalada**
+
+1. Para cada aplicación de nivel 0, listar quién puede añadirle credenciales: sus owners y quien tenga Application Administrator o Cloud Application Administrator.
+2. Marcar owners que son cuentas normales (no de administración, iniciativa D5) o que están deshabilitados.
+3. Marcar aplicaciones multitenant de terceros con estos permisos.
+
+**Fase 4. Alertas**
+
+1. KQL en AuditLogs: `Add app role assignment to service principal` y `Add member to role` cuando el destino es un service principal, filtrando por los permisos y roles de nivel 0.
+2. Alerta también en `Add owner to application` y `Add service principal credentials` sobre aplicaciones de nivel 0.
+
+**Fase 5. Corrección**
+
+1. Quitar owners innecesarios y dejar como owners solo cuentas de administración dedicadas.
+2. Reducir permisos: por ejemplo, de Directory.ReadWrite.All a User.ReadWrite.All si basta.
+3. Para Graph, usar RBAC de aplicaciones de Exchange o unidades administrativas cuando el producto lo permita.
+4. Revisión trimestral de la lista con seguridad.
+
+**Fase 6. Capa de agente**
+
+1. El agente explica cada camino de escalada y propone cómo cortarlo.
+2. Las correcciones las aprueba seguridad.
+
+### D7.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: RoleManagement.Read.Directory, Application.Read.All, Directory.Read.All.
+- Log Analytics con AuditLogs para las alertas.
+- Licencia: Free; P1 para exportar registros.
+
+### D7.5 Problema
+
+Las aplicaciones con permisos de nivel 0 son tan peligrosas como un administrador global, pero no tienen MFA, no pasan por PIM y sus owners suelen ser desarrolladores con cuentas normales. Es una vía de escalada habitual en los ataques a tenants.
+
+### D7.6 Solución propuesta
+
+1. Definir qué roles y permisos son de nivel 0.
+2. Inventariar las identidades de carga de trabajo que los tienen.
+3. Identificar quién puede modificarlas.
+4. Alertar de cualquier asignación nueva y corregir los caminos de escalada.
+
+### D7.7 Automatización frente a agentización
+
+El inventario y las alertas son automatización (nivel 1 y 2). El análisis de caminos de escalada es agentizable. Las correcciones son decisiones de seguridad.
+
+### D7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph RoleManagement.Read.Directory | Lectura de roles | Inventario |
+| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones y permisos | Inventario |
+| Log Analytics | AuditLogs | Alertas |
+| Licencias | Free; P1 para exportar registros | Registros |
+
+### D7.9 Riesgos
+
+- **Quitar un permiso que una integración crítica necesita**. Mitigación: análisis con el owner y prueba en preproducción.
+- **Lista de nivel 0 incompleta**. Mitigación: revisar la lista con cada cambio de Microsoft.
+- **Alertas ruidosas**. Mitigación: filtrar solo los roles y permisos de nivel 0.
+
+### D7.10 Valor
+
+- Caminos de escalada visibles y cerrados.
+- Alerta inmediata ante permisos de nivel 0 nuevos.
+- Menos aplicaciones capaces de tomar el tenant.
 
 
 ---

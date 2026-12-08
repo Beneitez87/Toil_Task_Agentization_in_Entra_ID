@@ -1,6 +1,6 @@
 # B. Ciclo de vida de los usuarios
 
-Cada persona pasa por tres momentos que generan trabajo manual: llega, cambia de puesto y se va. Entre medias, su cuenta puede quedar inactiva o con datos incorrectos. Estas cinco iniciativas automatizan ese recorrido, respetando que en un entorno híbrido la fuente de autoridad de los usuarios es AD.
+Cada persona pasa por tres momentos que generan trabajo manual: llega, cambia de puesto y se va. Entre medias, su cuenta puede quedar inactiva o con datos incorrectos. Estas siete iniciativas automatizan ese recorrido, respetando que en un entorno híbrido la fuente de autoridad de los usuarios es AD.
 
 ## B1. Iniciativa: Cuentas inactivas e invitados (n.º 2 del catálogo)
 
@@ -513,6 +513,185 @@ Las validaciones son reglas fijas (nivel 1). El agente es especialmente útil pa
 - Cimientos fiables para el resto de iniciativas, en especial la 2, la 6, la 14 y la 15.
 - Mejores búsquedas en el directorio y organigramas correctos en Teams y Outlook.
 - Un indicador de calidad que se puede seguir y mostrar.
+
+## B6. Iniciativa: Cuentas no personales: servicio, compartidas y buzones (n.º 44 del catálogo)
+
+Inventaría las cuentas de usuario que no corresponden a una persona (cuentas de servicio, cuentas compartidas, buzones compartidos y de sala con inicio de sesión habilitado), les asigna un responsable y bloquea el inicio de sesión donde no hace falta.
+
+### B6.1 Qué hace y para qué sirve
+
+En todo directorio hay cuentas de usuario que no son personas: la cuenta del escáner, la de una integración antigua, la cuenta "recepcion" que usan cinco personas, los buzones compartidos y de sala que se crearon con inicio de sesión habilitado. Escapan a los procesos de altas y bajas, a menudo están excluidas de MFA y nadie revisa sus contraseñas. Esta iniciativa las identifica, las etiqueta, les asigna un responsable, bloquea el inicio de sesión de los buzones que no lo necesitan y propone sustituir las cuentas de servicio por identidades administradas o service principals. Sirve para cerrar una de las puertas más usadas por los atacantes: cuentas con contraseña fija, sin MFA y sin dueño.
+
+### B6.2 Cómo se podría agentizar
+
+El agente clasifica cada cuenta dudosa a partir de su nombre, sus inicios de sesión (interactivos o no, desde qué equipos y aplicaciones) y sus pertenencias, y pregunta al posible responsable qué uso tiene. Propone el destino de cada cuenta: bloquear, convertir, mantener con controles o eliminar. Las acciones las aprueba una persona.
+
+### B6.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada User.Read.All y AuditLog.Read.All; para Exchange Online, el rol View-Only Recipients y el permiso Exchange.ManageAsApp.
+3. Definir cómo se marca una cuenta no personal: atributo de seguridad personalizado (por ejemplo `TipoCuenta = Servicio | Compartida | Recurso`) o, en AD, `extensionAttribute` sincronizado.
+
+**Fase 2. Buzones con inicio de sesión habilitado**
+
+1. `Connect-ExchangeOnline -ManagedIdentity -Organization {dominio}` y `Get-EXOMailbox -RecipientTypeDetails SharedMailbox,RoomMailbox,EquipmentMailbox -ResultSize Unlimited`.
+2. Cruzar con `Get-MgUser -UserId {id} -Property accountEnabled,signInActivity`.
+3. Proponer el bloqueo de los que tienen `accountEnabled` true; si son sincronizados, deshabilitarlos en AD.
+
+**Fase 3. Cuentas de servicio y compartidas**
+
+1. Candidatas: cuentas sin `employeeId` ni `manager`, nombres con patrones (svc, srv, test, admin, scan), solo inicios de sesión no interactivos o desde muchos equipos distintos.
+2. Consulta KQL en SigninLogs por cuenta: aplicaciones, equipos, IP y si se completa MFA.
+3. Enviar al posible responsable (por departamento o por quien la creó) una pregunta: para qué se usa y quién responde por ella.
+
+**Fase 4. Destino de cada cuenta**
+
+1. Integraciones: sustituir por service principal o identidad administrada (iniciativa A8) y deshabilitar la cuenta.
+2. Cuentas compartidas por personas: sustituir por cuentas personales con acceso delegado o por un buzón compartido.
+3. Cuentas que deben seguir: etiquetarlas, asignar patrocinador, restringirlas con acceso condicional (ubicación, dispositivo) e incluirlas en la revisión trimestral.
+4. Cuentas sin responsable ni uso en 90 días: deshabilitar y eliminar con el procedimiento de la iniciativa B1.
+
+**Fase 5. Capa de agente**
+
+1. El agente clasifica las cuentas dudosas y explica por qué cree que no son personales.
+2. Propone el destino de cada una; las acciones se aprueban de una en una o por lotes revisados.
+
+### B6.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: User.Read.All, AuditLog.Read.All; User.EnableDisableAccount.All solo para bloquear cuentas en la nube.
+- Exchange Online: rol View-Only Recipients para la identidad administrada.
+- Hybrid Runbook Worker para las cuentas sincronizadas.
+- Licencia: Free; P1 para signInActivity y acceso condicional.
+
+### B6.5 Problema
+
+Las cuentas que no son personas no tienen jefe que avise de su baja ni persona que complete MFA. Por eso se excluyen de las directivas, conservan contraseñas antiguas y se olvidan. Son el objetivo preferido de los ataques de password spray.
+
+### B6.6 Solución propuesta
+
+1. Bloquear el inicio de sesión de los buzones compartidos, de sala y de equipo.
+2. Identificar las cuentas de servicio y compartidas por sus patrones de uso.
+3. Asignar responsable y decidir el destino de cada una.
+4. Etiquetar y proteger con acceso condicional las que deban seguir.
+
+### B6.7 Automatización frente a agentización
+
+El bloqueo de buzones es automatización con aprobación (nivel 3). La clasificación de cuentas dudosas es agentizable, porque exige interpretar nombres, usos y contexto.
+
+### B6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph User.Read.All, AuditLog.Read.All | Lectura de usuarios e inicios de sesión | Inventario |
+| Exchange View-Only Recipients | Lectura de buzones | Buzones compartidos |
+| Graph User.EnableDisableAccount.All | Identidad separada | Bloquear cuentas en la nube |
+| Licencias | Free; P1 para signInActivity | Uso de cada cuenta |
+
+### B6.9 Riesgos
+
+- **Bloquear una cuenta que usa un proceso crítico**. Mitigación: confirmar con el responsable y deshabilitar antes de borrar.
+- **Falsos positivos**: personas con nombres que parecen de servicio. Mitigación: revisión humana.
+- **Permisos de Exchange**. Mitigación: solo lectura para el inventario.
+
+### B6.10 Valor
+
+- Menos cuentas con contraseña fija y sin MFA.
+- Cada cuenta no personal con responsable.
+- Superficie de ataque reducida.
+
+## B7. Iniciativa: Ausencias prolongadas y recontrataciones (n.º 45 del catálogo)
+
+Suspende de forma reversible el acceso de quien se ausenta durante meses y, cuando alguien vuelve a la empresa, recupera su cuenta anterior en lugar de crear una duplicada.
+
+### B7.1 Qué hace y para qué sirve
+
+Las bajas largas (maternidad, paternidad, excedencias, enfermedad) y las recontrataciones son casos intermedios que los procesos de altas y bajas no cubren bien. Durante una ausencia de meses, la cuenta sigue activa sin que nadie la use, lo que es un riesgo. Y cuando alguien vuelve a la empresa, se suele crear una cuenta nueva, con otro buzón, otro OneDrive y conflictos de nombres. Esta iniciativa recibe la señal de Recursos Humanos, suspende el acceso conservando todo (buzón, licencias, grupos), lo restaura el día de la vuelta y, en las recontrataciones, reactiva la cuenta original. Sirve para reducir riesgo y evitar cuentas duplicadas.
+
+### B7.2 Cómo se podría agentizar
+
+El agente revisa cada caso con Recursos Humanos cuando los datos no encajan (fechas que cambian, personas con el mismo nombre) y propone si se trata de una recontratación de la misma persona. También informa al responsable de qué accesos se restaurarán y si alguno ya no tiene sentido. Las acciones las aprueba una persona en los casos dudosos.
+
+### B7.3 Pasos para hacerlo realidad
+
+**Fase 1. Señal de Recursos Humanos**
+
+1. Acordar con Recursos Humanos el dato que marca la ausencia: un atributo en AD (por ejemplo `extensionAttribute5 = Ausencia`) con fechas de inicio y fin, o un fichero diario en Storage.
+2. Garantizar que `employeeId` se conserva entre contratos, porque es la clave para detectar recontrataciones.
+
+**Fase 2. Suspensión reversible**
+
+1. Runbook diario en el Hybrid Runbook Worker: buscar usuarios con la marca de ausencia y fecha de inicio igual a hoy.
+2. `Disable-ADAccount` y nota en `info` con la fecha prevista de vuelta; Entra Connect replica el bloqueo.
+3. `Revoke-MgUserSignInSession` desde Graph.
+4. Mantener licencias, buzón, grupos y OneDrive; configurar respuesta automática con `Set-MailboxAutoReplyConfiguration` si Recursos Humanos lo pide.
+
+**Fase 3. Vuelta**
+
+1. Tres días antes de la fecha de vuelta, avisar al responsable.
+2. El día de la vuelta: `Enable-ADAccount`, forzar cambio de contraseña o enviar un Temporary Access Pass para registrar de nuevo los métodos.
+3. Comprobar que los métodos de MFA siguen siendo válidos (teléfono cambiado, por ejemplo).
+
+**Fase 4. Recontrataciones**
+
+1. En el proceso de alta (iniciativa B3), antes de crear la cuenta, buscar por `employeeId` en AD, incluida la OU de bajas y la papelera de reciclaje (`Get-ADObject -IncludeDeletedObjects`).
+2. Si existe: restaurar (`Restore-ADObject`), mover a la OU correcta, actualizar atributos del nuevo puesto y quitar los grupos antiguos.
+3. Si la cuenta de la nube se borró hace menos de 30 días, restaurarla desde `Get-MgDirectoryDeletedItemAsUser` para recuperar buzón y OneDrive.
+4. Si se purgó, crear la cuenta nueva y dejar constancia del identificador anterior.
+
+**Fase 5. Lifecycle Workflows (opcional)**
+
+1. Con ID Governance, modelar la suspensión y la vuelta como flujos con desencadenante por atributo.
+
+**Fase 6. Capa de agente**
+
+1. El agente revisa los casos con datos contradictorios y propone qué hacer.
+2. Informa al responsable de los accesos que se restaurarán.
+
+### B7.4 Qué se necesita
+
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU de usuarios.
+- Graph: User.Read.All, User.RevokeSessions.All; UserAuthenticationMethod.ReadWrite.All para crear TAP.
+- Atributo de ausencia mantenido por Recursos Humanos.
+- Licencia: P1; Microsoft Entra ID Governance para Lifecycle Workflows.
+
+### B7.5 Problema
+
+Las cuentas de personas ausentes durante meses quedan activas sin vigilancia, y cada recontratación genera una cuenta duplicada, con datos dispersos y conflictos de correo. Hoy ambas cosas se gestionan a mano, cuando alguien se acuerda.
+
+### B7.6 Solución propuesta
+
+1. Recibir la señal de ausencia de Recursos Humanos.
+2. Suspender el acceso conservando todo.
+3. Restaurar el acceso el día de la vuelta.
+4. Reutilizar la cuenta original en las recontrataciones.
+
+### B7.7 Automatización frente a agentización
+
+La suspensión y la vuelta son automatización (nivel 4, porque son reversibles y vienen de una fuente fiable). La identificación de recontrataciones dudosas es agentizable.
+
+### B7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Delegación en AD | Deshabilitar, habilitar y restaurar en las OU de usuarios | Suspensión y vuelta |
+| Graph User.RevokeSessions.All | Revocar sesiones | Suspensión |
+| Graph UserAuthenticationMethod.ReadWrite.All | Solo TAP | Vuelta |
+| Licencias | P1; ID Governance opcional | Flujos |
+
+### B7.9 Riesgos
+
+- **Datos de Recursos Humanos erróneos**. Mitigación: aviso previo al responsable y vuelta atrás sencilla.
+- **Confundir personas con el mismo nombre**. Mitigación: casar siempre por employeeId.
+- **Licencias ocupadas durante la ausencia**. Mitigación: decisión explícita de Recursos Humanos para ausencias muy largas.
+
+### B7.10 Valor
+
+- Menos cuentas activas sin uso.
+- Sin cuentas duplicadas por recontratación.
+- Vuelta al trabajo sin incidencias el primer día.
 
 
 ---
