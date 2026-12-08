@@ -51,7 +51,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 39. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Medio | Muy alto |
 | 40. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Sin licencia de Entra | Medio | Muy alto |
 
-La explicación detallada de cada iniciativa (qué hace, para qué sirve y cómo se podría agentizar) está en la tabla con la que empieza cada categoría, y después cada iniciativa tiene su ficha completa con problema, solución, permisos, licencias, riesgos y valor. «Free» significa que basta con la edición gratuita de Entra ID.
+Cada iniciativa se desarrolla en su categoría con epígrafes numerados (por ejemplo, A1): qué hace y para qué sirve, cómo se podría agentizar, pasos para hacerlo realidad y qué se necesita, seguidos de la ficha completa con problema, solución, permisos, licencias, riesgos y valor. «Free» significa que basta con la edición gratuita de Entra ID.
 
 Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 2, la 6 y la 8. Para una primera selección de diez, añadiríamos la 13, la 22, la 26, la 27, la 37 y la 39, que cubren los riesgos más graves con un esfuerzo contenido.
 
