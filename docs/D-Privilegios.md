@@ -277,7 +277,7 @@ El inventario y las comparaciones son automatización (nivel 1). El agente aport
 - Menos privilegios ocultos en roles personalizados.
 - Base para ampliar la delegación a delegaciones o filiales sin perder el control.
 
-## D4. Iniciativa: Service principals con roles o permisos de nivel 0 (n.º 27 del catálogo)
+## D4. Iniciativa: Service principals con roles o permisos de nivel 0 (n.º 27 del catálogo) 🟢
 
 Detecta las aplicaciones y service principals que, por roles de directorio o por permisos de Graph, pueden hacerse con el control del tenant, y vigila quién puede modificarlas.
 

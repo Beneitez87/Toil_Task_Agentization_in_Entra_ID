@@ -276,7 +276,7 @@ La detección y las alertas son automatización (nivel 1 y 2). La investigación
 - Menos cuentas huérfanas y duplicadas.
 - Licencias recuperadas.
 
-## B4. Iniciativa: Cuentas inactivas e invitados (n.º 10 del catálogo)
+## B4. Iniciativa: Cuentas inactivas e invitados (n.º 10 del catálogo) 🟢
 
 Un proceso semanal identifica usuarios e invitados sin inicio de sesión en 90 días, pide confirmación a su manager o patrocinador y deshabilita las cuentas no confirmadas tras un plazo de gracia.
 

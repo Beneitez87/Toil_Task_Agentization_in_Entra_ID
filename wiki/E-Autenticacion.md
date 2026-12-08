@@ -367,7 +367,7 @@ Es la iniciativa más agentizada. La alerta de cambios es automatización (nivel
 - Cobertura continua de usuarios y apps nuevas sin revisión manual.
 - Menos tiempo de soporte por incidencia de acceso y respuestas más consistentes.
 
-## E5. Iniciativa: Migración de métodos débiles a passkeys (n.º 35 del catálogo)
+## E5. Iniciativa: Migración de métodos débiles a passkeys (n.º 35 del catálogo) 🟢
 
 Un programa por oleadas mide cuántos usuarios dependen de SMS o llamada de voz, les invita a registrar Microsoft Authenticator o una passkey y retira los métodos débiles de cada colectivo cuando ha migrado.
 

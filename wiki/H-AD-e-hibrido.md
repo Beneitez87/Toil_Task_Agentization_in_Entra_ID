@@ -2,7 +2,7 @@
 
 En un entorno híbrido, AD sigue siendo la fuente de autoridad de los usuarios y el lugar donde empieza buena parte del toil y de los riesgos. Estas siete iniciativas cuidan la sincronización y la higiene de AD. Se ejecutan con Hybrid Runbook Worker en un servidor unido al dominio, con el módulo ActiveDirectory de PowerShell y cuentas con permisos delegados mínimos.
 
-## H1. Iniciativa: Salud de la sincronización (n.º 54 del catálogo)
+## H1. Iniciativa: Salud de la sincronización (n.º 54 del catálogo) 🟢
 
 Una comprobación cada hora vigila que Entra Connect siga sincronizando y que no haya objetos con errores, y avisa con un diagnóstico de la causa probable y del objeto de AD que hay que corregir.
 
@@ -179,7 +179,7 @@ La detección y la cuarentena son automatización de nivel 4 sobre casos acotado
 - Inventario de AD fiable y coherente con Entra.
 - Migraciones y auditorías más sencillas.
 
-## H3. Iniciativa: Salud de los agentes y servicios híbridos (n.º 56 del catálogo)
+## H3. Iniciativa: Salud de los agentes y servicios híbridos (n.º 56 del catálogo) 🟢
 
 Vigila los componentes que unen AD con la nube (agentes de autenticación PTA, Cloud Sync, conectores de Application Proxy y la versión de Entra Connect) y avisa antes de que un agente caído o una versión sin soporte corte el servicio.
 

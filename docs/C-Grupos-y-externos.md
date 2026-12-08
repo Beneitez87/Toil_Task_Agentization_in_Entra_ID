@@ -191,7 +191,7 @@ La copia y la alerta de cambios son automatización (nivel 2). El agente aporta 
 - Configuración alineada con la colaboración que realmente existe.
 - Visibilidad sobre a qué tenants externos acceden los usuarios propios, un riesgo de fuga de información poco vigilado.
 
-## C3. Iniciativa: Grupos de Microsoft 365 y Teams sin owner (n.º 17 del catálogo)
+## C3. Iniciativa: Grupos de Microsoft 365 y Teams sin owner (n.º 17 del catálogo) 🟢
 
 Cada semana se detectan los grupos de Microsoft 365 y equipos de Teams sin owner o con owners que ya no están, se propone un nuevo owner entre sus miembros activos y se aplica una política de caducidad para los espacios abandonados.
 
@@ -374,7 +374,7 @@ La vigilancia de estados y variaciones es automatización (nivel 2). El agente a
 - Confianza para ampliar el uso de grupos dinámicos, que reducen mucho el trabajo manual.
 - Detección temprana de reglas demasiado amplias.
 
-## C5. Iniciativa: Grupos de seguridad vacíos o sin uso (n.º 19 del catálogo)
+## C5. Iniciativa: Grupos de seguridad vacíos o sin uso (n.º 19 del catálogo) 🟢
 
 Localiza los grupos de seguridad vacíos, sin owner o que no conceden ningún acceso, en Entra y en AD, y gestiona su retirada con el responsable.
 
@@ -471,7 +471,7 @@ La comprobación de uso es automatización (nivel 1 y 2). La investigación de c
 - Revisiones de acceso más cortas.
 - Menos accesos olvidados detrás de grupos olvidados.
 
-## C6. Iniciativa: Dominios permitidos e invitaciones de invitados (n.º 20 del catálogo)
+## C6. Iniciativa: Dominios permitidos e invitaciones de invitados (n.º 20 del catálogo) 🟢
 
 Analiza a qué dominios se invita a invitados, mantiene la lista de dominios permitidos o bloqueados y detecta invitaciones de riesgo, como cuentas personales o dominios recién creados.
 
@@ -736,7 +736,7 @@ El inventario y los avisos son automatización (nivel 1 y 2). La estimación de 
 - Owners conscientes de la visibilidad de sus grupos.
 - Inventario de comunidades abiertas legítimas.
 
-## C9. Iniciativa: Nomenclatura y clasificación de grupos (n.º 23 del catálogo)
+## C9. Iniciativa: Nomenclatura y clasificación de grupos (n.º 23 del catálogo) 🟢
 
 Se define una convención de nombres y una clasificación por sensibilidad para los grupos, y una revisión semanal detecta los que no cumplen, propone el nombre y la etiqueta correctos y detecta duplicados.
 

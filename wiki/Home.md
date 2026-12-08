@@ -19,24 +19,24 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 7. Calidad de datos del directorio | B. Ciclo de vida | Media | Alta | Detecta atributos de usuario vacíos o erróneos y propone la corrección en AD. | Bajo | Medio |
 | 8. Cuentas no personales | B. Ciclo de vida | Alta | Media | Inventaría cuentas de servicio, compartidas y buzones, y les asigna un responsable. | Bajo | Alto |
 | 9. Usuarios creados solo en la nube | B. Ciclo de vida | Alta | Media | Localiza cuentas creadas a mano en Entra y las lleva a AD, a excepción o a baja. | Bajo | Medio |
-| 10. Cuentas inactivas e invitados | B. Ciclo de vida | Alta | Media | Deshabilita usuarios e invitados sin actividad en 90 días tras pedir confirmación. | Medio | Alto |
+| 10. Cuentas inactivas e invitados 🟢 | B. Ciclo de vida | Alta | Media | Deshabilita usuarios e invitados sin actividad en 90 días tras pedir confirmación. | Medio | Alto |
 | 11. Cambios de puesto | B. Ciclo de vida | Media | Alta | Ajusta los accesos cuando alguien cambia de puesto y retira los que ya no necesita. | Medio | Alto |
 | 12. Ausencias largas y recontrataciones | B. Ciclo de vida | Alta | Media | Suspende accesos en ausencias largas y reutiliza la cuenta en las recontrataciones. | Medio | Medio |
 | 13. Bajas de empleados | B. Ciclo de vida | Muy alta | Baja | Un único flujo de baja que corta accesos en AD y Entra y entrega datos al manager. | Medio a alto | Muy alto |
 | 14. Altas de empleados | B. Ciclo de vida | Muy alta | Baja | Un único flujo de alta que crea la cuenta y asigna grupos, licencias y TAP. | Medio a alto | Alto |
 | 15. Invitados con patrocinador | C. Grupos y externos | Alta | Media | Cada invitado tiene un patrocinador interno que confirma periódicamente su acceso. | Bajo | Medio |
 | 16. Acceso entre organizaciones | C. Grupos y externos | Media | Media | Copia versionada y alertas sobre la configuración de acceso entre organizaciones. | Bajo | Medio |
-| 17. Grupos y Teams sin owner | C. Grupos y externos | Alta | Media | Detecta grupos y equipos sin owner y propone uno entre sus miembros activos. | Bajo | Medio |
+| 17. Grupos y Teams sin owner 🟢 | C. Grupos y externos | Alta | Media | Detecta grupos y equipos sin owner y propone uno entre sus miembros activos. | Bajo | Medio |
 | 18. Errores en grupos dinámicos | C. Grupos y externos | Alta | Media | Vigila errores y cambios bruscos de pertenencia en los grupos dinámicos. | Bajo | Medio |
-| 19. Grupos vacíos o sin uso | C. Grupos y externos | Alta | Media | Localiza grupos de seguridad vacíos o sin uso y gestiona su retirada. | Bajo | Medio |
-| 20. Dominios e invitaciones B2B | C. Grupos y externos | Media | Alta | Controla a qué dominios se invita y detecta invitaciones de riesgo. | Bajo | Medio |
+| 19. Grupos vacíos o sin uso 🟢 | C. Grupos y externos | Alta | Media | Localiza grupos de seguridad vacíos o sin uso y gestiona su retirada. | Bajo | Medio |
+| 20. Dominios e invitaciones B2B 🟢 | C. Grupos y externos | Media | Alta | Controla a qué dominios se invita y detecta invitaciones de riesgo. | Bajo | Medio |
 | 21. Caducidad de grupos de Microsoft 365 | C. Grupos y externos | Alta | Media | Configura la caducidad de grupos de Microsoft 365 para eliminar los abandonados. | Bajo | Medio |
 | 22. Grupos y equipos públicos | C. Grupos y externos | Alta | Media | Pide a los owners que confirmen o hagan privados sus grupos y equipos públicos. | Bajo | Medio |
-| 23. Nomenclatura y clasificación | C. Grupos y externos | Media | Alta | Aplica una convención de nombres y una clasificación por sensibilidad a los grupos. | Medio | Bajo a medio |
+| 23. Nomenclatura y clasificación 🟢 | C. Grupos y externos | Media | Alta | Aplica una convención de nombres y una clasificación por sensibilidad a los grupos. | Medio | Bajo a medio |
 | 24. Cuentas de emergencia | D. Privilegios | Muy alta | Baja | Alerta de cualquier uso de las cuentas de emergencia y prueba que funcionan. | Bajo | Alto |
 | 25. Activaciones de PIM | D. Privilegios | Media | Alta | Revisa las activaciones de PIM y propone ajustar los roles elegibles. | Bajo | Medio |
 | 26. Roles personalizados y unidades administrativas | D. Privilegios | Media | Media | Revisa roles personalizados y unidades administrativas sin uso o con riesgos. | Bajo | Medio |
-| 27. Service principals con privilegios de directorio | D. Privilegios | Alta | Media | Vigila las apps que, por roles o permisos, podrían tomar el control del tenant. | Bajo | Muy alto |
+| 27. Service principals con privilegios de directorio 🟢 | D. Privilegios | Alta | Media | Vigila las apps que, por roles o permisos, podrían tomar el control del tenant. | Bajo | Muy alto |
 | 28. Roles privilegiados y grupos | D. Privilegios | Media | Media | Compara roles y grupos críticos con una línea base aprobada y avisa de desviaciones. | Medio | Alto |
 | 29. Cuentas de administración dedicadas | D. Privilegios | Media | Media | Comprueba que los roles privilegiados usan cuentas de administración dedicadas. | Medio | Alto |
 | 30. Roles privilegiados de Azure | D. Privilegios | Media | Media | Pasa a PIM los roles altos de Azure y vigila la elevación de acceso. | Medio | Alto |
@@ -44,7 +44,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 32. Ubicaciones con nombre | E. Autenticación | Media | Media | Mantiene alineadas las ubicaciones con nombre con la red real y alerta de cambios. | Bajo | Medio |
 | 33. Excepciones temporales de acceso condicional | E. Autenticación | Alta | Media | Convierte las exclusiones de acceso condicional en excepciones con fecha de caducidad. | Bajo | Alto |
 | 34. Acceso condicional | E. Autenticación | Media | Alta | Alerta de cambios en directivas de acceso condicional y detecta huecos de cobertura. | Bajo a medio | Medio a alto |
-| 35. Migración a passkeys | E. Autenticación | Media | Media | Sustituye SMS y voz por Authenticator o passkeys, por oleadas. | Medio | Muy alto |
+| 35. Migración a passkeys 🟢 | E. Autenticación | Media | Media | Sustituye SMS y voz por Authenticator o passkeys, por oleadas. | Medio | Muy alto |
 | 36. Restablecimiento verificado de MFA | E. Autenticación | Alta | Alta | Restablece la MFA con verificación de identidad y un Temporary Access Pass. | Medio | Alto |
 | 37. Autenticación heredada | E. Autenticación | Alta | Media | Detecta y bloquea los protocolos heredados que no admiten MFA. | Medio | Alto |
 | 38. Windows Hello for Business | E. Autenticación | Media | Media | Despliega Windows Hello for Business por oleadas y sigue su adopción. | Medio | Alto |
@@ -58,14 +58,14 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 46. Contención de cuentas comprometidas | F. Protección | Alta | Media | Un botón, con aprobación, que corta a la vez todos los accesos de una cuenta comprometida. | Medio | Muy alto |
 | 47. Licencias | G. Gobierno | Alta | Media | Detecta errores de asignación, falta de stock y licencias infrautilizadas. | Bajo | Alto |
 | 48. Revisiones de acceso | G. Gobierno | Alta | Media | Persigue a los revisores pendientes y da contexto para decidir en las revisiones de acceso. | Bajo | Medio |
-| 49. Cambios anunciados por Microsoft | G. Gobierno | Alta | Alta | Filtra los avisos de Microsoft que afectan a Entra ID y los convierte en tareas. | Bajo | Alto |
+| 49. Cambios anunciados por Microsoft 🟢 | G. Gobierno | Alta | Alta | Filtra los avisos de Microsoft que afectan a Entra ID y los convierte en tareas. | Bajo | Alto |
 | 50. Control de deriva de configuración | G. Gobierno | Alta | Media | Copia diaria de la configuración de Entra y alerta de cada cambio. | Medio | Alto |
 | 51. Informes de cumplimiento | G. Gobierno | Alta | Alta | Genera y archiva cada mes las evidencias de identidad para auditoría. | Medio | Alto |
 | 52. Tickets repetitivos de identidad | G. Gobierno | Media | Alta | Mide los tickets repetitivos y los resuelve con autoservicio o con un agente. | Medio | Alto |
 | 53. Solicitudes de acceso | G. Gobierno | Media | Alta | Un agente en Teams atiende las peticiones de acceso y las tramita. | Alto | Alto |
-| 54. Salud de la sincronización | H. AD e híbrido | Alta | Media | Vigila que Entra Connect sincronice sin errores y diagnostica los fallos. | Bajo | Medio |
+| 54. Salud de la sincronización 🟢 | H. AD e híbrido | Alta | Media | Vigila que Entra Connect sincronice sin errores y diagnostica los fallos. | Bajo | Medio |
 | 55. Equipos y cuentas obsoletos en AD | H. AD e híbrido | Muy alta | Baja | Deshabilita y retira equipos y cuentas de AD sin actividad. | Bajo | Medio |
-| 56. Agentes y servicios híbridos | H. AD e híbrido | Alta | Media | Vigila los agentes PTA, Cloud Sync y Application Proxy, y la versión de Entra Connect. | Bajo | Alto |
+| 56. Agentes y servicios híbridos 🟢 | H. AD e híbrido | Alta | Media | Vigila los agentes PTA, Cloud Sync y Application Proxy, y la versión de Entra Connect. | Bajo | Alto |
 | 57. Directivas de grupo (GPO) | H. AD e híbrido | Alta | Media | Copia diaria de las GPO, explicación de cada cambio y limpieza de las que sobran. | Bajo | Alto |
 | 58. Bloqueos de cuenta en AD | H. AD e híbrido | Alta | Alta | Diagnostica cada bloqueo de cuenta en AD y localiza el origen de los fallos. | Medio | Alto |
 | 59. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Alerta de cambios en grupos privilegiados de AD y de cuentas con configuración de riesgo. | Medio | Muy alto |

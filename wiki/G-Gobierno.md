@@ -185,7 +185,7 @@ El seguimiento, los recordatorios y la aplicación de decisiones son automatizac
 - Evidencia sólida de control de accesos para auditorías.
 - Menos accesos acumulados sin justificación.
 
-## G3. Iniciativa: Cambios y retiradas anunciados por Microsoft (n.º 49 del catálogo)
+## G3. Iniciativa: Cambios y retiradas anunciados por Microsoft (n.º 49 del catálogo) 🟢
 
 Lee cada día el Centro de mensajes y el estado del servicio de Microsoft 365, filtra lo que afecta a Entra ID, evalúa el impacto en el tenant y lo convierte en tareas con fecha.
 
