@@ -2,7 +2,7 @@
 
 Las aplicaciones registradas en Entra ID son identidades que no duermen ni cambian de puesto, pero acumulan credenciales, permisos y configuraciones que nadie revisa. Esta categoría agrupa seis iniciativas que mantienen bajo control ese parque de aplicaciones.
 
-## A1. Iniciativa: Caducidad de secretos y certificados (n.º 1 del catálogo)
+## A1. Iniciativa: Caducidad de secretos y certificados (n.º 1 del catálogo) 🟢
 
 Un runbook diario detecta cada secreto y certificado de app registrations y enterprise apps que caduca en los próximos 30 días y avisa por correo a sus owners, con escalado si nadie lo renueva.
 
@@ -399,7 +399,7 @@ El inventario y el cambio son automatización (nivel 1 y nivel 3, con aprobació
 - Menos superficie para invitados y cuentas comprometidas.
 - Inventario de quién usa cada aplicación.
 
-## A5. Iniciativa: Permisos excesivos y apps sin uso (n.º 5 del catálogo)
+## A5. Iniciativa: Permisos excesivos y apps sin uso (n.º 5 del catálogo) 🟢
 
 Un informe mensual identifica las aplicaciones con permisos de Graph peligrosos, los consentimientos amplios concedidos por usuarios y las apps que nadie usa desde hace 90 días, y pide a cada owner que justifique o retire.
 
