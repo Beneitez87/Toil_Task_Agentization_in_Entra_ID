@@ -92,6 +92,91 @@ Detectar y agrupar errores es automatización (nivel 2). El agente encaja bien e
 - Diagnóstico en minutos en lugar de una investigación por error.
 - Visibilidad de un componente crítico que hoy solo se mira cuando falla.
 
+## H3. Iniciativa: Salud de los agentes y servicios híbridos (n.º 56 del catálogo) 🟢
+
+Vigila los componentes que unen AD con la nube (agentes de autenticación PTA, Cloud Sync, conectores de Application Proxy y la versión de Entra Connect) y avisa antes de que un agente caído o una versión sin soporte corte el servicio.
+
+### H3.1 Qué hace y para qué sirve
+
+Un entorno híbrido depende de varios agentes instalados en servidores propios: los de autenticación de paso (PTA), los de Cloud Sync, los conectores de Application Proxy y el propio Entra Connect, que tiene versiones con fecha de fin de soporte. Si un agente se cae y no hay redundancia, los usuarios no pueden iniciar sesión o las aplicaciones publicadas dejan de responder. Esta iniciativa comprueba cada día el estado de todos esos agentes, que haya al menos dos activos por función, que las versiones estén soportadas y que los certificados de los agentes no caduquen. Sirve para evitar caídas de inicio de sesión que afectan a toda la empresa.
+
+### H3.2 Cómo se podría agentizar
+
+El agente diagnostica la causa probable de un agente inactivo (servidor apagado, servicio parado, problema de red o proxy, certificado caducado) a partir del estado y los registros del servidor, y propone la corrección. Planifica las actualizaciones de versión con su ventana.
+
+### H3.3 Pasos para hacerlo realidad
+
+**Fase 1. Permisos y servidores**
+
+1. Conceder a la identidad administrada Directory.Read.All y, para las API de agentes en beta, OnPremisesPublishingProfiles.ReadWrite.All (solo se usa para leer).
+2. Registrar los servidores de agentes como Hybrid Runbook Workers (vía Azure Arc) o, al menos, instalar Azure Monitor Agent para leer sus eventos.
+
+**Fase 2. Estado de los agentes**
+
+1. Autenticación de paso: `Invoke-MgGraphRequest -Uri "beta/onPremisesPublishingProfiles/passthroughAuthentication/agentGroups?$expand=agents"` y comprobar que hay al menos dos agentes en estado activo.
+2. Application Proxy: `beta/onPremisesPublishingProfiles/applicationProxy/connectorGroups?$expand=members` y comprobar al menos dos conectores activos por grupo.
+3. Cloud Sync: `beta/onPremisesPublishingProfiles/provisioning/agents` y estado de los trabajos de sincronización.
+4. Entra Connect: estado de la última sincronización (iniciativa H1) y alertas de Entra Connect Health.
+
+**Fase 3. Versiones**
+
+1. En cada servidor, leer la versión instalada del agente (por ejemplo, la versión de archivo del ejecutable del servicio) desde el Hybrid Runbook Worker.
+2. Comparar con la página de historial de versiones de Microsoft y con las fechas de fin de soporte de Entra Connect.
+3. Comprobar que la actualización automática está habilitada donde se admite.
+
+**Fase 4. Avisos**
+
+1. Aviso inmediato si una función queda con un solo agente activo o ninguno.
+2. Aviso mensual de versiones próximas a fin de soporte, con la fecha.
+
+**Fase 5. Capa de agente**
+
+1. El agente diagnostica la causa de cada agente inactivo y propone la corrección.
+2. Planifica las actualizaciones con el responsable de los servidores.
+
+### H3.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Directory.Read.All y acceso a las API beta de onPremisesPublishingProfiles.
+- Hybrid Runbook Worker o Azure Monitor Agent en los servidores de agentes.
+- Entra Connect Health.
+- Licencia: P1 (Application Proxy y Connect Health).
+
+### H3.5 Problema
+
+Los agentes híbridos se instalan una vez y se olvidan. Cuando uno cae y era el único activo, nadie puede iniciar sesión o las aplicaciones publicadas dejan de responder, y la causa se busca bajo presión.
+
+### H3.6 Solución propuesta
+
+1. Comprobar cada día el estado de todos los agentes híbridos.
+2. Garantizar redundancia por función.
+3. Vigilar versiones y fin de soporte.
+4. Diagnosticar y corregir los agentes caídos.
+
+### H3.7 Automatización frente a agentización
+
+La comprobación y los avisos son automatización (nivel 2). El diagnóstico de causas es agentizable.
+
+### H3.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Directory.Read.All y APIs de publicación local | Lectura del estado de agentes | Vigilancia |
+| Hybrid Runbook Worker | Lectura en los servidores | Versiones y diagnóstico |
+| Licencias | P1 | Application Proxy y Connect Health |
+
+### H3.9 Riesgos
+
+- **APIs en beta que cambian**. Mitigación: aislar las llamadas en un módulo y revisarlas con los cambios de Microsoft (iniciativa G3).
+- **Permiso de escritura en APIs de publicación**. Mitigación: el runbook solo lee y se registra cada llamada.
+- **Servidores sin acceso de gestión**. Mitigación: Azure Arc como requisito.
+
+### H3.10 Valor
+
+- Sin caídas de inicio de sesión por agentes olvidados.
+- Redundancia comprobada a diario.
+- Versiones siempre soportadas.
+
 ## H2. Iniciativa: Equipos y cuentas obsoletos en AD (n.º 55 del catálogo)
 
 Un proceso mensual detecta equipos y cuentas de usuario de AD sin actividad en 90 días, los deshabilita y mueve a una OU de cuarentena y, tras otro plazo, los elimina, consultando antes los casos dudosos.
@@ -178,91 +263,6 @@ La detección y la cuarentena son automatización de nivel 4 sobre casos acotado
 - Menor superficie de ataque en el dominio.
 - Inventario de AD fiable y coherente con Entra.
 - Migraciones y auditorías más sencillas.
-
-## H3. Iniciativa: Salud de los agentes y servicios híbridos (n.º 56 del catálogo) 🟢
-
-Vigila los componentes que unen AD con la nube (agentes de autenticación PTA, Cloud Sync, conectores de Application Proxy y la versión de Entra Connect) y avisa antes de que un agente caído o una versión sin soporte corte el servicio.
-
-### H3.1 Qué hace y para qué sirve
-
-Un entorno híbrido depende de varios agentes instalados en servidores propios: los de autenticación de paso (PTA), los de Cloud Sync, los conectores de Application Proxy y el propio Entra Connect, que tiene versiones con fecha de fin de soporte. Si un agente se cae y no hay redundancia, los usuarios no pueden iniciar sesión o las aplicaciones publicadas dejan de responder. Esta iniciativa comprueba cada día el estado de todos esos agentes, que haya al menos dos activos por función, que las versiones estén soportadas y que los certificados de los agentes no caduquen. Sirve para evitar caídas de inicio de sesión que afectan a toda la empresa.
-
-### H3.2 Cómo se podría agentizar
-
-El agente diagnostica la causa probable de un agente inactivo (servidor apagado, servicio parado, problema de red o proxy, certificado caducado) a partir del estado y los registros del servidor, y propone la corrección. Planifica las actualizaciones de versión con su ventana.
-
-### H3.3 Pasos para hacerlo realidad
-
-**Fase 1. Permisos y servidores**
-
-1. Conceder a la identidad administrada Directory.Read.All y, para las API de agentes en beta, OnPremisesPublishingProfiles.ReadWrite.All (solo se usa para leer).
-2. Registrar los servidores de agentes como Hybrid Runbook Workers (vía Azure Arc) o, al menos, instalar Azure Monitor Agent para leer sus eventos.
-
-**Fase 2. Estado de los agentes**
-
-1. Autenticación de paso: `Invoke-MgGraphRequest -Uri "beta/onPremisesPublishingProfiles/passthroughAuthentication/agentGroups?$expand=agents"` y comprobar que hay al menos dos agentes en estado activo.
-2. Application Proxy: `beta/onPremisesPublishingProfiles/applicationProxy/connectorGroups?$expand=members` y comprobar al menos dos conectores activos por grupo.
-3. Cloud Sync: `beta/onPremisesPublishingProfiles/provisioning/agents` y estado de los trabajos de sincronización.
-4. Entra Connect: estado de la última sincronización (iniciativa H1) y alertas de Entra Connect Health.
-
-**Fase 3. Versiones**
-
-1. En cada servidor, leer la versión instalada del agente (por ejemplo, la versión de archivo del ejecutable del servicio) desde el Hybrid Runbook Worker.
-2. Comparar con la página de historial de versiones de Microsoft y con las fechas de fin de soporte de Entra Connect.
-3. Comprobar que la actualización automática está habilitada donde se admite.
-
-**Fase 4. Avisos**
-
-1. Aviso inmediato si una función queda con un solo agente activo o ninguno.
-2. Aviso mensual de versiones próximas a fin de soporte, con la fecha.
-
-**Fase 5. Capa de agente**
-
-1. El agente diagnostica la causa de cada agente inactivo y propone la corrección.
-2. Planifica las actualizaciones con el responsable de los servidores.
-
-### H3.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Directory.Read.All y acceso a las API beta de onPremisesPublishingProfiles.
-- Hybrid Runbook Worker o Azure Monitor Agent en los servidores de agentes.
-- Entra Connect Health.
-- Licencia: P1 (Application Proxy y Connect Health).
-
-### H3.5 Problema
-
-Los agentes híbridos se instalan una vez y se olvidan. Cuando uno cae y era el único activo, nadie puede iniciar sesión o las aplicaciones publicadas dejan de responder, y la causa se busca bajo presión.
-
-### H3.6 Solución propuesta
-
-1. Comprobar cada día el estado de todos los agentes híbridos.
-2. Garantizar redundancia por función.
-3. Vigilar versiones y fin de soporte.
-4. Diagnosticar y corregir los agentes caídos.
-
-### H3.7 Automatización frente a agentización
-
-La comprobación y los avisos son automatización (nivel 2). El diagnóstico de causas es agentizable.
-
-### H3.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph Directory.Read.All y APIs de publicación local | Lectura del estado de agentes | Vigilancia |
-| Hybrid Runbook Worker | Lectura en los servidores | Versiones y diagnóstico |
-| Licencias | P1 | Application Proxy y Connect Health |
-
-### H3.9 Riesgos
-
-- **APIs en beta que cambian**. Mitigación: aislar las llamadas en un módulo y revisarlas con los cambios de Microsoft (iniciativa G3).
-- **Permiso de escritura en APIs de publicación**. Mitigación: el runbook solo lee y se registra cada llamada.
-- **Servidores sin acceso de gestión**. Mitigación: Azure Arc como requisito.
-
-### H3.10 Valor
-
-- Sin caídas de inicio de sesión por agentes olvidados.
-- Redundancia comprobada a diario.
-- Versiones siempre soportadas.
 
 ## H4. Iniciativa: Copia, cambios e higiene de las directivas de grupo (n.º 57 del catálogo)
 

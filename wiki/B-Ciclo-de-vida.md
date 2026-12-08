@@ -2,6 +2,111 @@
 
 Cada persona pasa por tres momentos que generan trabajo manual: llega, cambia de puesto y se va. Entre medias, su cuenta puede quedar inactiva o con datos incorrectos. Estas ocho iniciativas automatizan ese recorrido, respetando que en un entorno híbrido la fuente de autoridad de los usuarios es AD.
 
+## B4. Iniciativa: Cuentas inactivas e invitados (n.º 10 del catálogo) 🟢
+
+Un proceso semanal identifica usuarios e invitados sin inicio de sesión en 90 días, pide confirmación a su manager o patrocinador y deshabilita las cuentas no confirmadas tras un plazo de gracia.
+
+### B4.1 Qué hace y para qué sirve
+
+Cada semana se consulta la fecha del último inicio de sesión correcto de todos los usuarios e invitados. Los que superan 90 días sin actividad (60 para invitados), salvo cuentas de servicio y de emergencia, se envían a su manager o al patrocinador del invitado para que confirme si siguen haciendo falta. Si en 14 días nadie confirma, la cuenta se deshabilita: en Entra para los invitados y cuentas cloud, y en AD para los usuarios sincronizados. Pasado otro mes, se propone su borrado. Sirve para cerrar puertas que nadie vigila, porque una cuenta olvidada es el objetivo favorito de un atacante, y para recuperar licencias que se están pagando sin uso.
+
+### B4.2 Cómo se podría agentizar
+
+Un agente puede ir más allá de la fecha de inactividad y valorar cada caso como lo haría un técnico con tiempo. Cruza la inactividad con otras señales: si el buzón sigue recibiendo y enviando correo, si la persona es owner de aplicaciones o grupos, si RR. HH. la tiene de baja temporal, si es un invitado de un proyecto ya cerrado. Con eso propone una decisión razonada («deshabilitar: proveedor cuyo contrato terminó en marzo y sin actividad desde entonces») o una excepción («mantener: baja por maternidad, vuelve en enero»). El manager aprueba o rechaza con un clic, y el agente ejecuta solo lo aprobado.
+
+### B4.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `User.Read.All`, `AuditLog.Read.All` y `User.EnableDisableAccount.All` con `New-MgServicePrincipalAppRoleAssignment`.
+2. Si hay cuentas sincronizadas, preparar el Hybrid Runbook Worker con una cuenta (preferiblemente gMSA) que tenga delegado en las OU de usuarios solo el permiso de escribir `userAccountControl` (deshabilitar) y mover objetos a la OU de inactivos.
+3. Crear en AD la OU `Usuarios-Inactivos` y en Entra el grupo de exclusión `EXC-Inactividad` (cuentas de emergencia, de servicio, bajas largas pactadas con RR. HH.).
+4. Acordar con RR. HH. y seguridad los umbrales: 90 días para empleados, 60 para invitados, 30 para invitaciones no aceptadas.
+5. Crear la tabla `CuentasInactivas` en la Storage Account.
+
+**Fase 2. Desarrollo del runbook de detección**
+
+1. Crear el runbook `Get-CuentasInactivas` y conectar con `Connect-MgGraph -Identity`.
+2. Leer los usuarios: `Get-MgUser -All -Property id,userPrincipalName,displayName,userType,accountEnabled,createdDateTime,signInActivity,onPremisesSyncEnabled,externalUserState,externalUserStateChangeDateTime`.
+3. Leer los miembros del grupo de exclusión con `Get-MgGroupMember -GroupId <id> -All` y descartarlos.
+4. Descartar cuentas creadas hace menos de 30 días.
+5. Para cada usuario, tomar `signInActivity.lastSuccessfulSignInDateTime`; si está vacío, usar `createdDateTime`.
+6. Marcar como inactivos los empleados por encima de 90 días y los invitados por encima de 60.
+7. Marcar las invitaciones con `externalUserState` igual a `PendingAcceptance` y más de 30 días desde `externalUserStateChangeDateTime`.
+8. Para cada inactivo, leer su manager (`Get-MgUserManager`) o, si es invitado, su patrocinador (`Get-MgUserSponsor`).
+9. Exportar la lista a CSV en blob y escribir cada cuenta en la tabla con estado `Detectada` y fecha.
+10. Enviar a cada manager o patrocinador la lista de sus cuentas inactivas con un plazo de 14 días para justificar.
+
+**Fase 3. Runbook de acción**
+
+1. Crear el runbook `Disable-CuentasInactivas`, que lee de la tabla solo las cuentas `Detectada` con plazo vencido y sin justificación.
+2. Cuentas solo de nube: `Update-MgUser -UserId <id> -AccountEnabled:$false` y `Revoke-MgUserSignInSession -UserId <id>`.
+3. Cuentas sincronizadas: lanzar en el Hybrid Worker `Disable-ADAccount -Identity <samAccountName>`, `Set-ADUser -Description "Deshabilitada por inactividad <fecha>"` y `Move-ADObject` a `Usuarios-Inactivos`.
+4. Actualizar la tabla a estado `Deshabilitada` con fecha.
+5. A los 30 días, borrar los invitados deshabilitados con `Remove-MgUser` (quedan 30 días en la papelera) y cambiar su estado a `Borrada`.
+6. Los empleados deshabilitados siguen el proceso de bajas de RR. HH., nunca se borran desde aquí.
+
+**Fase 4. Pruebas y producción**
+
+1. Ejecutar la detección en solo lectura y revisar la lista con RR. HH. antes de activar la acción.
+2. Probar la acción con dos cuentas de prueba, una de nube y una sincronizada.
+3. Programar la detección cada lunes y la acción cada día a las 06:00.
+4. Medir cada mes el número de cuentas inactivas y de invitados.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Antes de deshabilitar, pasar a Azure OpenAI los datos de la cuenta (último acceso, grupos, apps asignadas, si es owner de algo) para que detecte casos especiales: cuentas de servicio mal clasificadas, bajas largas o owners de aplicaciones críticas.
+2. Incluir esa valoración en el correo al manager para que decida con contexto.
+
+### B4.4 Qué se necesita
+
+- Automation Account con identidad administrada.
+- Graph: User.Read.All, AuditLog.Read.All, User.EnableDisableAccount.All; User.ReadWrite.All solo para borrar invitados.
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias.
+- Storage Account con Table para el estado.
+- Licencia: P1 (signInActivity).
+
+### B4.5 Problema
+
+Las cuentas que nadie usa siguen activas: empleados que cambiaron de puesto, cuentas de prueba, proveedores que terminaron su proyecto e invitados B2B que entraron una vez. Cada una es una puerta abierta para un atacante y, a menudo, una licencia pagada sin uso. La limpieza se hace a mano, en campañas esporádicas, persiguiendo a managers por correo.
+
+### B4.6 Solución propuesta
+
+1. El runbook consulta `signInActivity` de todos los usuarios y filtra los que superan 90 días sin inicio de sesión correcto (umbral configurable, por ejemplo 60 días para invitados).
+2. Excluye cuentas de servicio, de emergencia (break-glass) y las marcadas expresamente.
+3. Envía al manager (o al patrocinador del invitado) un correo con la lista y un enlace para confirmar "sigue siendo necesaria".
+4. Pasados 14 días sin confirmación, deshabilita la cuenta: en Entra para invitados y usuarios cloud; en AD, mediante Hybrid Runbook Worker, para usuarios sincronizados.
+5. Pasados otros 30 días, propone el borrado para aprobación del equipo de identidad.
+
+Si la empresa dispone de Microsoft Entra ID Governance, gran parte de esto viene de serie: los [Lifecycle Workflows con disparador de inactividad](https://learn.microsoft.com/en-us/entra/id-governance/lifecycle-workflow-inactive-users) y las revisiones de acceso de invitados sustituyen parte del código propio.
+
+### B4.7 Automatización frente a agentización
+
+Detectar y avisar es automatización (nivel 2). Deshabilitar sin aprobación sería nivel 4 y solo es aceptable para invitados, que son reversibles y de bajo impacto. El agente aporta en el nivel 3: cruza la inactividad con otras señales (¿tiene buzón con actividad?, ¿es owner de apps o grupos?, ¿está de baja larga según RR. HH.?) y propone una decisión justificada que la persona aprueba con un clic.
+
+### B4.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `User.Read.All` (aplicación) | Lectura de usuarios, managers e invitados | Construir la lista |
+| `AuditLog.Read.All` (aplicación) | Necesario para leer `signInActivity` | Saber la fecha del último inicio de sesión |
+| `User.EnableDisableAccount.All` (aplicación) | Solo para usuarios cloud e invitados, en identidad separada | Deshabilitar sin poder modificar otros atributos |
+| Cuenta de AD delegada | Permiso de deshabilitar solo en las OU de usuarios | Actuar sobre usuarios sincronizados |
+| `Mail.Send` acotado | Mismo buzón remitente que la iniciativa 1 | Pedir confirmaciones |
+| Licencia de Entra ID | P1 para `signInActivity`; ID Governance si se usan Lifecycle Workflows | La actividad de inicio de sesión es una función de pago |
+
+### B4.9 Riesgos
+
+- **Deshabilitar a alguien necesario** (baja médica, cuenta usada solo trimestralmente). Mitigación: confirmación del manager, lista de exclusiones y reactivación inmediata documentada.
+- **Romper una cuenta de servicio** disfrazada de usuario. Mitigación: inventario previo y convención de nombres.
+- **Conflicto híbrido**: deshabilitar en Entra un usuario sincronizado no surte efecto o se revierte en el siguiente ciclo. Mitigación: actuar siempre en AD para esos usuarios.
+
+### B4.10 Valor
+
+- Reducción directa de la superficie de ataque, sobre todo en invitados.
+- Ahorro de licencias recuperadas, fácil de cuantificar en euros ante dirección.
+- Evidencia continua para auditorías (ISO 27001, ENS) en lugar de campañas anuales.
+
 ## B1. Iniciativa: Calidad de los datos del directorio (n.º 7 del catálogo)
 
 Una revisión semanal detecta atributos vacíos, incoherentes o fuera de catálogo en los usuarios (manager, departamento, puesto, ubicación, teléfono) y propone la corrección a quien puede validarla, aplicándola en AD.
@@ -275,111 +380,6 @@ La detección y las alertas son automatización (nivel 1 y 2). La investigación
 - Una sola puerta de entrada para las cuentas de la plantilla.
 - Menos cuentas huérfanas y duplicadas.
 - Licencias recuperadas.
-
-## B4. Iniciativa: Cuentas inactivas e invitados (n.º 10 del catálogo) 🟢
-
-Un proceso semanal identifica usuarios e invitados sin inicio de sesión en 90 días, pide confirmación a su manager o patrocinador y deshabilita las cuentas no confirmadas tras un plazo de gracia.
-
-### B4.1 Qué hace y para qué sirve
-
-Cada semana se consulta la fecha del último inicio de sesión correcto de todos los usuarios e invitados. Los que superan 90 días sin actividad (60 para invitados), salvo cuentas de servicio y de emergencia, se envían a su manager o al patrocinador del invitado para que confirme si siguen haciendo falta. Si en 14 días nadie confirma, la cuenta se deshabilita: en Entra para los invitados y cuentas cloud, y en AD para los usuarios sincronizados. Pasado otro mes, se propone su borrado. Sirve para cerrar puertas que nadie vigila, porque una cuenta olvidada es el objetivo favorito de un atacante, y para recuperar licencias que se están pagando sin uso.
-
-### B4.2 Cómo se podría agentizar
-
-Un agente puede ir más allá de la fecha de inactividad y valorar cada caso como lo haría un técnico con tiempo. Cruza la inactividad con otras señales: si el buzón sigue recibiendo y enviando correo, si la persona es owner de aplicaciones o grupos, si RR. HH. la tiene de baja temporal, si es un invitado de un proyecto ya cerrado. Con eso propone una decisión razonada («deshabilitar: proveedor cuyo contrato terminó en marzo y sin actividad desde entonces») o una excepción («mantener: baja por maternidad, vuelve en enero»). El manager aprueba o rechaza con un clic, y el agente ejecuta solo lo aprobado.
-
-### B4.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. Completar la plataforma base y conceder a la identidad administrada `User.Read.All`, `AuditLog.Read.All` y `User.EnableDisableAccount.All` con `New-MgServicePrincipalAppRoleAssignment`.
-2. Si hay cuentas sincronizadas, preparar el Hybrid Runbook Worker con una cuenta (preferiblemente gMSA) que tenga delegado en las OU de usuarios solo el permiso de escribir `userAccountControl` (deshabilitar) y mover objetos a la OU de inactivos.
-3. Crear en AD la OU `Usuarios-Inactivos` y en Entra el grupo de exclusión `EXC-Inactividad` (cuentas de emergencia, de servicio, bajas largas pactadas con RR. HH.).
-4. Acordar con RR. HH. y seguridad los umbrales: 90 días para empleados, 60 para invitados, 30 para invitaciones no aceptadas.
-5. Crear la tabla `CuentasInactivas` en la Storage Account.
-
-**Fase 2. Desarrollo del runbook de detección**
-
-1. Crear el runbook `Get-CuentasInactivas` y conectar con `Connect-MgGraph -Identity`.
-2. Leer los usuarios: `Get-MgUser -All -Property id,userPrincipalName,displayName,userType,accountEnabled,createdDateTime,signInActivity,onPremisesSyncEnabled,externalUserState,externalUserStateChangeDateTime`.
-3. Leer los miembros del grupo de exclusión con `Get-MgGroupMember -GroupId <id> -All` y descartarlos.
-4. Descartar cuentas creadas hace menos de 30 días.
-5. Para cada usuario, tomar `signInActivity.lastSuccessfulSignInDateTime`; si está vacío, usar `createdDateTime`.
-6. Marcar como inactivos los empleados por encima de 90 días y los invitados por encima de 60.
-7. Marcar las invitaciones con `externalUserState` igual a `PendingAcceptance` y más de 30 días desde `externalUserStateChangeDateTime`.
-8. Para cada inactivo, leer su manager (`Get-MgUserManager`) o, si es invitado, su patrocinador (`Get-MgUserSponsor`).
-9. Exportar la lista a CSV en blob y escribir cada cuenta en la tabla con estado `Detectada` y fecha.
-10. Enviar a cada manager o patrocinador la lista de sus cuentas inactivas con un plazo de 14 días para justificar.
-
-**Fase 3. Runbook de acción**
-
-1. Crear el runbook `Disable-CuentasInactivas`, que lee de la tabla solo las cuentas `Detectada` con plazo vencido y sin justificación.
-2. Cuentas solo de nube: `Update-MgUser -UserId <id> -AccountEnabled:$false` y `Revoke-MgUserSignInSession -UserId <id>`.
-3. Cuentas sincronizadas: lanzar en el Hybrid Worker `Disable-ADAccount -Identity <samAccountName>`, `Set-ADUser -Description "Deshabilitada por inactividad <fecha>"` y `Move-ADObject` a `Usuarios-Inactivos`.
-4. Actualizar la tabla a estado `Deshabilitada` con fecha.
-5. A los 30 días, borrar los invitados deshabilitados con `Remove-MgUser` (quedan 30 días en la papelera) y cambiar su estado a `Borrada`.
-6. Los empleados deshabilitados siguen el proceso de bajas de RR. HH., nunca se borran desde aquí.
-
-**Fase 4. Pruebas y producción**
-
-1. Ejecutar la detección en solo lectura y revisar la lista con RR. HH. antes de activar la acción.
-2. Probar la acción con dos cuentas de prueba, una de nube y una sincronizada.
-3. Programar la detección cada lunes y la acción cada día a las 06:00.
-4. Medir cada mes el número de cuentas inactivas y de invitados.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Antes de deshabilitar, pasar a Azure OpenAI los datos de la cuenta (último acceso, grupos, apps asignadas, si es owner de algo) para que detecte casos especiales: cuentas de servicio mal clasificadas, bajas largas o owners de aplicaciones críticas.
-2. Incluir esa valoración en el correo al manager para que decida con contexto.
-
-### B4.4 Qué se necesita
-
-- Automation Account con identidad administrada.
-- Graph: User.Read.All, AuditLog.Read.All, User.EnableDisableAccount.All; User.ReadWrite.All solo para borrar invitados.
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias.
-- Storage Account con Table para el estado.
-- Licencia: P1 (signInActivity).
-
-### B4.5 Problema
-
-Las cuentas que nadie usa siguen activas: empleados que cambiaron de puesto, cuentas de prueba, proveedores que terminaron su proyecto e invitados B2B que entraron una vez. Cada una es una puerta abierta para un atacante y, a menudo, una licencia pagada sin uso. La limpieza se hace a mano, en campañas esporádicas, persiguiendo a managers por correo.
-
-### B4.6 Solución propuesta
-
-1. El runbook consulta `signInActivity` de todos los usuarios y filtra los que superan 90 días sin inicio de sesión correcto (umbral configurable, por ejemplo 60 días para invitados).
-2. Excluye cuentas de servicio, de emergencia (break-glass) y las marcadas expresamente.
-3. Envía al manager (o al patrocinador del invitado) un correo con la lista y un enlace para confirmar "sigue siendo necesaria".
-4. Pasados 14 días sin confirmación, deshabilita la cuenta: en Entra para invitados y usuarios cloud; en AD, mediante Hybrid Runbook Worker, para usuarios sincronizados.
-5. Pasados otros 30 días, propone el borrado para aprobación del equipo de identidad.
-
-Si la empresa dispone de Microsoft Entra ID Governance, gran parte de esto viene de serie: los [Lifecycle Workflows con disparador de inactividad](https://learn.microsoft.com/en-us/entra/id-governance/lifecycle-workflow-inactive-users) y las revisiones de acceso de invitados sustituyen parte del código propio.
-
-### B4.7 Automatización frente a agentización
-
-Detectar y avisar es automatización (nivel 2). Deshabilitar sin aprobación sería nivel 4 y solo es aceptable para invitados, que son reversibles y de bajo impacto. El agente aporta en el nivel 3: cruza la inactividad con otras señales (¿tiene buzón con actividad?, ¿es owner de apps o grupos?, ¿está de baja larga según RR. HH.?) y propone una decisión justificada que la persona aprueba con un clic.
-
-### B4.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `User.Read.All` (aplicación) | Lectura de usuarios, managers e invitados | Construir la lista |
-| `AuditLog.Read.All` (aplicación) | Necesario para leer `signInActivity` | Saber la fecha del último inicio de sesión |
-| `User.EnableDisableAccount.All` (aplicación) | Solo para usuarios cloud e invitados, en identidad separada | Deshabilitar sin poder modificar otros atributos |
-| Cuenta de AD delegada | Permiso de deshabilitar solo en las OU de usuarios | Actuar sobre usuarios sincronizados |
-| `Mail.Send` acotado | Mismo buzón remitente que la iniciativa 1 | Pedir confirmaciones |
-| Licencia de Entra ID | P1 para `signInActivity`; ID Governance si se usan Lifecycle Workflows | La actividad de inicio de sesión es una función de pago |
-
-### B4.9 Riesgos
-
-- **Deshabilitar a alguien necesario** (baja médica, cuenta usada solo trimestralmente). Mitigación: confirmación del manager, lista de exclusiones y reactivación inmediata documentada.
-- **Romper una cuenta de servicio** disfrazada de usuario. Mitigación: inventario previo y convención de nombres.
-- **Conflicto híbrido**: deshabilitar en Entra un usuario sincronizado no surte efecto o se revierte en el siguiente ciclo. Mitigación: actuar siempre en AD para esos usuarios.
-
-### B4.10 Valor
-
-- Reducción directa de la superficie de ataque, sobre todo en invitados.
-- Ahorro de licencias recuperadas, fácil de cuantificar en euros ante dirección.
-- Evidencia continua para auditorías (ISO 27001, ENS) en lugar de campañas anuales.
 
 ## B5. Iniciativa: Cambios de puesto (n.º 11 del catálogo)
 

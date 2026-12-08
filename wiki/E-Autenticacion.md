@@ -2,6 +2,94 @@
 
 La autenticación es la primera barrera del tenant y también la mayor fuente de llamadas al soporte. Estas ocho iniciativas refuerzan los métodos de autenticación, mantienen al día las políticas y quitan al soporte el trabajo repetitivo de los restablecimientos.
 
+## E5. Iniciativa: Migración de métodos débiles a passkeys (n.º 35 del catálogo) 🟢
+
+Un programa por oleadas mide cuántos usuarios dependen de SMS o llamada de voz, les invita a registrar Microsoft Authenticator o una passkey y retira los métodos débiles de cada colectivo cuando ha migrado.
+
+### E5.1 Qué hace y para qué sirve
+
+SMS y llamada de voz son métodos de MFA vulnerables a phishing y a la duplicación de SIM. La iniciativa mide cada semana cuántos usuarios dependen de ellos, invita por oleadas a registrar Microsoft Authenticator o una passkey, comprueba el avance y, cuando un grupo ha migrado, retira SMS y voz de su política de métodos de autenticación. Sirve para pasar a una autenticación resistente a phishing, que es la única defensa eficaz contra los kits de phishing que roban la sesión después del MFA, y para acercarse a un modelo sin contraseñas.
+
+### E5.2 Cómo se podría agentizar
+
+El agente planifica las oleadas eligiendo primero los colectivos con mayor riesgo y menor dificultad (administradores, directivos, personal de oficina) y redacta comunicaciones adaptadas. Acompaña a cada usuario en el registro de su passkey, resuelve incidencias frecuentes y detecta a quienes no pueden migrar por motivos técnicos o de accesibilidad, proponiendo una excepción documentada. La retirada de métodos de la política la aprueba el equipo de identidad.
+
+### E5.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la directiva de métodos**
+
+1. En Authentication methods, habilitar Passkey (FIDO2) para un grupo piloto, permitiendo passkeys en Microsoft Authenticator y, si se usan llaves físicas, restringir por AAGUID.
+2. Activar la atestación si la organización exige modelos concretos de llave.
+3. Comprobar que Microsoft Authenticator está en versión compatible en los dispositivos gestionados (Intune).
+
+**Fase 2. Línea base**
+
+1. Runbook Get-WeakMethods: Get-MgReportAuthenticationMethodUserRegistrationDetail -All y leer methodsRegistered.
+2. Contar usuarios con solo SMS o llamada, con Authenticator y con passkey; guardar la foto semanal en una tabla de Storage.
+3. Identificar primero a los administradores y a los usuarios de alto riesgo para la primera ola.
+
+**Fase 3. Despliegue por oleadas**
+
+1. Crear los grupos Passkey-Piloto, Passkey-Ola1 y Passkey-Ola2.
+2. Añadir miembros con New-MgGroupMember a partir del inventario (piloto con TI, ola 1 con administradores, ola 2 con el resto).
+3. Dirigir la campaña de registro a cada grupo con passkey como método solicitado.
+4. Crear una fuerza de autenticación personalizada resistente a phishing y una directiva de acceso condicional que la exija primero en modo solo informe y después activa.
+
+**Fase 4. Retirada de métodos débiles**
+
+1. Cuando una ola tenga más del 95 % registrado, excluir su grupo de los métodos SMS y llamada de voz en la directiva de métodos.
+2. Avisar con dos semanas de antelación por correo a los afectados que aún no tengan passkey.
+3. Revisar las peticiones al soporte tras cada retirada.
+
+**Fase 5. Medición y capa de agente**
+
+1. Informe semanal de evolución enviado al responsable de identidad.
+2. Agente que detecta usuarios atascados (campaña aplazada varias veces) y les envía instrucciones personalizadas o propone una sesión con soporte.
+
+### E5.4 Qué se necesita
+
+- Rol Authentication Policy Administrator.
+- Graph: Policy.ReadWrite.AuthenticationMethod, AuditLog.Read.All, GroupMember.ReadWrite.All.
+- Llaves FIDO2 para quien no pueda usar el móvil.
+- Licencia: Free para los métodos; P1 para el acceso condicional.
+
+### E5.5 Problema
+
+SMS y llamada de voz siguen siendo métodos muy extendidos porque son cómodos, pero son vulnerables a la duplicación de SIM y a los kits de phishing que interceptan el código y la sesión. Hoy los ataques que superan el MFA usan precisamente esa debilidad. Migrar a métodos resistentes a phishing es una prioridad de seguridad, pero hacerlo a mano, usuario a usuario, es inabarcable.
+
+### E5.6 Solución propuesta
+
+1. Medir cada semana qué usuarios tienen SMS o voz como único método o como método predeterminado.
+2. Definir oleadas: administradores, directivos, personal de oficina y, al final, colectivos con dificultades.
+3. Enviar a cada oleada una invitación con instrucciones para registrar una passkey (en Authenticator, en el equipo o en una llave FIDO2).
+4. Medir el avance y recordar a quienes no han migrado.
+5. Cuando una oleada supera un umbral acordado, retirar SMS y voz de la política de métodos para ese grupo.
+6. Gestionar excepciones documentadas para quien no pueda migrar.
+
+### E5.7 Automatización frente a agentización
+
+Medir, invitar y recordar es automatización (nivel 2). El agente aporta en el nivel 3: planifica las oleadas por riesgo y dificultad, redacta comunicaciones adaptadas, acompaña a cada usuario en el registro y propone excepciones razonadas. Retirar métodos de la política es una decisión que aprueba el equipo de identidad.
+
+### E5.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `AuditLog.Read.All` y `UserAuthenticationMethod.Read.All` (aplicación) | Métodos registrados por usuario | Medir la dependencia de métodos débiles |
+| `Policy.ReadWrite.AuthenticationMethod` (aplicación), en identidad separada | Ajustar la política de métodos por grupo | Retirar SMS y voz |
+| Licencia de Entra ID | Free para passkeys; P1 para informes y para exigir fuerza de autenticación con acceso condicional | Según el alcance |
+
+### E5.9 Riesgos
+
+- **Usuarios bloqueados** al retirar SMS antes de que registren otro método. Mitigación: retirar solo a quien ya tiene un método alternativo.
+- **Dispositivos que no admiten passkeys**. Mitigación: Authenticator con notificación y coincidencia de número como paso intermedio.
+- **Accesibilidad**. Mitigación: excepciones documentadas y métodos alternativos adaptados.
+
+### E5.10 Valor
+
+- Protección real contra el phishing que roba sesiones, la amenaza más frecuente hoy.
+- Menos dependencia de los SMS, con su coste y su fragilidad.
+- Paso firme hacia una organización sin contraseñas.
+
 ## E1. Iniciativa: Campaña de registro de MFA (n.º 31 del catálogo)
 
 Una campaña continua identifica cada semana a los usuarios sin MFA registrado o con un solo método, les acompaña hasta que lo registran y mide el avance por departamento.
@@ -366,94 +454,6 @@ Es la iniciativa más agentizada. La alerta de cambios es automatización (nivel
 - Ningún cambio en acceso condicional pasa desapercibido, y hay copia para revertirlo.
 - Cobertura continua de usuarios y apps nuevas sin revisión manual.
 - Menos tiempo de soporte por incidencia de acceso y respuestas más consistentes.
-
-## E5. Iniciativa: Migración de métodos débiles a passkeys (n.º 35 del catálogo) 🟢
-
-Un programa por oleadas mide cuántos usuarios dependen de SMS o llamada de voz, les invita a registrar Microsoft Authenticator o una passkey y retira los métodos débiles de cada colectivo cuando ha migrado.
-
-### E5.1 Qué hace y para qué sirve
-
-SMS y llamada de voz son métodos de MFA vulnerables a phishing y a la duplicación de SIM. La iniciativa mide cada semana cuántos usuarios dependen de ellos, invita por oleadas a registrar Microsoft Authenticator o una passkey, comprueba el avance y, cuando un grupo ha migrado, retira SMS y voz de su política de métodos de autenticación. Sirve para pasar a una autenticación resistente a phishing, que es la única defensa eficaz contra los kits de phishing que roban la sesión después del MFA, y para acercarse a un modelo sin contraseñas.
-
-### E5.2 Cómo se podría agentizar
-
-El agente planifica las oleadas eligiendo primero los colectivos con mayor riesgo y menor dificultad (administradores, directivos, personal de oficina) y redacta comunicaciones adaptadas. Acompaña a cada usuario en el registro de su passkey, resuelve incidencias frecuentes y detecta a quienes no pueden migrar por motivos técnicos o de accesibilidad, proponiendo una excepción documentada. La retirada de métodos de la política la aprueba el equipo de identidad.
-
-### E5.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparar la directiva de métodos**
-
-1. En Authentication methods, habilitar Passkey (FIDO2) para un grupo piloto, permitiendo passkeys en Microsoft Authenticator y, si se usan llaves físicas, restringir por AAGUID.
-2. Activar la atestación si la organización exige modelos concretos de llave.
-3. Comprobar que Microsoft Authenticator está en versión compatible en los dispositivos gestionados (Intune).
-
-**Fase 2. Línea base**
-
-1. Runbook Get-WeakMethods: Get-MgReportAuthenticationMethodUserRegistrationDetail -All y leer methodsRegistered.
-2. Contar usuarios con solo SMS o llamada, con Authenticator y con passkey; guardar la foto semanal en una tabla de Storage.
-3. Identificar primero a los administradores y a los usuarios de alto riesgo para la primera ola.
-
-**Fase 3. Despliegue por oleadas**
-
-1. Crear los grupos Passkey-Piloto, Passkey-Ola1 y Passkey-Ola2.
-2. Añadir miembros con New-MgGroupMember a partir del inventario (piloto con TI, ola 1 con administradores, ola 2 con el resto).
-3. Dirigir la campaña de registro a cada grupo con passkey como método solicitado.
-4. Crear una fuerza de autenticación personalizada resistente a phishing y una directiva de acceso condicional que la exija primero en modo solo informe y después activa.
-
-**Fase 4. Retirada de métodos débiles**
-
-1. Cuando una ola tenga más del 95 % registrado, excluir su grupo de los métodos SMS y llamada de voz en la directiva de métodos.
-2. Avisar con dos semanas de antelación por correo a los afectados que aún no tengan passkey.
-3. Revisar las peticiones al soporte tras cada retirada.
-
-**Fase 5. Medición y capa de agente**
-
-1. Informe semanal de evolución enviado al responsable de identidad.
-2. Agente que detecta usuarios atascados (campaña aplazada varias veces) y les envía instrucciones personalizadas o propone una sesión con soporte.
-
-### E5.4 Qué se necesita
-
-- Rol Authentication Policy Administrator.
-- Graph: Policy.ReadWrite.AuthenticationMethod, AuditLog.Read.All, GroupMember.ReadWrite.All.
-- Llaves FIDO2 para quien no pueda usar el móvil.
-- Licencia: Free para los métodos; P1 para el acceso condicional.
-
-### E5.5 Problema
-
-SMS y llamada de voz siguen siendo métodos muy extendidos porque son cómodos, pero son vulnerables a la duplicación de SIM y a los kits de phishing que interceptan el código y la sesión. Hoy los ataques que superan el MFA usan precisamente esa debilidad. Migrar a métodos resistentes a phishing es una prioridad de seguridad, pero hacerlo a mano, usuario a usuario, es inabarcable.
-
-### E5.6 Solución propuesta
-
-1. Medir cada semana qué usuarios tienen SMS o voz como único método o como método predeterminado.
-2. Definir oleadas: administradores, directivos, personal de oficina y, al final, colectivos con dificultades.
-3. Enviar a cada oleada una invitación con instrucciones para registrar una passkey (en Authenticator, en el equipo o en una llave FIDO2).
-4. Medir el avance y recordar a quienes no han migrado.
-5. Cuando una oleada supera un umbral acordado, retirar SMS y voz de la política de métodos para ese grupo.
-6. Gestionar excepciones documentadas para quien no pueda migrar.
-
-### E5.7 Automatización frente a agentización
-
-Medir, invitar y recordar es automatización (nivel 2). El agente aporta en el nivel 3: planifica las oleadas por riesgo y dificultad, redacta comunicaciones adaptadas, acompaña a cada usuario en el registro y propone excepciones razonadas. Retirar métodos de la política es una decisión que aprueba el equipo de identidad.
-
-### E5.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `AuditLog.Read.All` y `UserAuthenticationMethod.Read.All` (aplicación) | Métodos registrados por usuario | Medir la dependencia de métodos débiles |
-| `Policy.ReadWrite.AuthenticationMethod` (aplicación), en identidad separada | Ajustar la política de métodos por grupo | Retirar SMS y voz |
-| Licencia de Entra ID | Free para passkeys; P1 para informes y para exigir fuerza de autenticación con acceso condicional | Según el alcance |
-
-### E5.9 Riesgos
-
-- **Usuarios bloqueados** al retirar SMS antes de que registren otro método. Mitigación: retirar solo a quien ya tiene un método alternativo.
-- **Dispositivos que no admiten passkeys**. Mitigación: Authenticator con notificación y coincidencia de número como paso intermedio.
-- **Accesibilidad**. Mitigación: excepciones documentadas y métodos alternativos adaptados.
-
-### E5.10 Valor
-
-- Protección real contra el phishing que roba sesiones, la amenaza más frecuente hoy.
-- Menos dependencia de los SMS, con su coste y su fragilidad.
-- Paso firme hacia una organización sin contraseñas.
 
 ## E6. Iniciativa: Restablecimiento verificado de MFA por soporte (n.º 36 del catálogo)
 

@@ -2,6 +2,98 @@
 
 Una sola cuenta privilegiada comprometida puede bastar para perder el control del tenant. Estas siete iniciativas mantienen los privilegios al mínimo, vigilan su uso y aseguran que las cuentas que los tienen están bien protegidas.
 
+## D4. Iniciativa: Service principals con roles o permisos de nivel 0 (n.º 27 del catálogo) 🟢
+
+Detecta las aplicaciones y service principals que, por roles de directorio o por permisos de Graph, pueden hacerse con el control del tenant, y vigila quién puede modificarlas.
+
+### D4.1 Qué hace y para qué sirve
+
+Los atacantes ya no buscan solo administradores globales: buscan aplicaciones con permisos que equivalen a serlo. Un service principal con el permiso RoleManagement.ReadWrite.Directory puede asignarse cualquier rol; uno con AppRoleAssignment.ReadWrite.All puede concederse cualquier permiso; y quien es owner de esa aplicación puede añadirle una credencial y actuar como ella. Esta iniciativa inventaría las identidades de carga de trabajo con roles de directorio privilegiados o con permisos de Graph de nivel 0, identifica sus owners y quién puede añadir credenciales, y avisa de cualquier asignación nueva. Sirve para cerrar los caminos de escalada de privilegios que no pasan por cuentas de usuario.
+
+### D4.2 Cómo se podría agentizar
+
+El agente reconstruye los caminos de escalada: quién puede modificar esta aplicación, qué puede hacer la aplicación y qué podría conseguir un atacante, y los explica en lenguaje claro. Propone cómo cortar cada camino (quitar un owner, reducir un permiso, aislar la aplicación). Los cambios los aprueba seguridad.
+
+### D4.3 Pasos para hacerlo realidad
+
+**Fase 1. Definir el nivel 0**
+
+1. Roles de directorio privilegiados: Global Administrator, Privileged Role Administrator, Privileged Authentication Administrator, Application Administrator, Cloud Application Administrator, Hybrid Identity Administrator, Conditional Access Administrator, Security Administrator y Exchange Administrator.
+2. Permisos de Graph de nivel 0: RoleManagement.ReadWrite.Directory, AppRoleAssignment.ReadWrite.All, Application.ReadWrite.All, Directory.ReadWrite.All, Policy.ReadWrite.ConditionalAccess, UserAuthenticationMethod.ReadWrite.All, Group.ReadWrite.All y Domain.ReadWrite.All.
+
+**Fase 2. Inventario**
+
+1. Roles: `Get-MgRoleManagementDirectoryRoleAssignment -All -ExpandProperty principal` y quedarse con los de tipo service principal.
+2. Permisos: para cada service principal, `Get-MgServicePrincipalAppRoleAssignment` y comparar el `appRoleId` con los permisos de Graph de nivel 0.
+3. Owners de la aplicación y del service principal (`Get-MgApplicationOwner`, `Get-MgServicePrincipalOwner`).
+4. Credenciales: número de secretos y certificados y su caducidad.
+
+**Fase 3. Caminos de escalada**
+
+1. Para cada aplicación de nivel 0, listar quién puede añadirle credenciales: sus owners y quien tenga Application Administrator o Cloud Application Administrator.
+2. Marcar owners que son cuentas normales (no de administración, iniciativa D6) o que están deshabilitados.
+3. Marcar aplicaciones multitenant de terceros con estos permisos.
+
+**Fase 4. Alertas**
+
+1. KQL en AuditLogs: `Add app role assignment to service principal` y `Add member to role` cuando el destino es un service principal, filtrando por los permisos y roles de nivel 0.
+2. Alerta también en `Add owner to application` y `Add service principal credentials` sobre aplicaciones de nivel 0.
+
+**Fase 5. Corrección**
+
+1. Quitar owners innecesarios y dejar como owners solo cuentas de administración dedicadas.
+2. Reducir permisos: por ejemplo, de Directory.ReadWrite.All a User.ReadWrite.All si basta.
+3. Para Graph, usar RBAC de aplicaciones de Exchange o unidades administrativas cuando el producto lo permita.
+4. Revisión trimestral de la lista con seguridad.
+
+**Fase 6. Capa de agente**
+
+1. El agente explica cada camino de escalada y propone cómo cortarlo.
+2. Las correcciones las aprueba seguridad.
+
+### D4.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: RoleManagement.Read.Directory, Application.Read.All, Directory.Read.All.
+- Log Analytics con AuditLogs para las alertas.
+- Licencia: Free; P1 para exportar registros.
+
+### D4.5 Problema
+
+Las aplicaciones con permisos de nivel 0 son tan peligrosas como un administrador global, pero no tienen MFA, no pasan por PIM y sus owners suelen ser desarrolladores con cuentas normales. Es una vía de escalada habitual en los ataques a tenants.
+
+### D4.6 Solución propuesta
+
+1. Definir qué roles y permisos son de nivel 0.
+2. Inventariar las identidades de carga de trabajo que los tienen.
+3. Identificar quién puede modificarlas.
+4. Alertar de cualquier asignación nueva y corregir los caminos de escalada.
+
+### D4.7 Automatización frente a agentización
+
+El inventario y las alertas son automatización (nivel 1 y 2). El análisis de caminos de escalada es agentizable. Las correcciones son decisiones de seguridad.
+
+### D4.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph RoleManagement.Read.Directory | Lectura de roles | Inventario |
+| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones y permisos | Inventario |
+| Log Analytics | AuditLogs | Alertas |
+| Licencias | Free; P1 para exportar registros | Registros |
+
+### D4.9 Riesgos
+
+- **Quitar un permiso que una integración crítica necesita**. Mitigación: análisis con el owner y prueba en preproducción.
+- **Lista de nivel 0 incompleta**. Mitigación: revisar la lista con cada cambio de Microsoft.
+- **Alertas ruidosas**. Mitigación: filtrar solo los roles y permisos de nivel 0.
+
+### D4.10 Valor
+
+- Caminos de escalada visibles y cerrados.
+- Alerta inmediata ante permisos de nivel 0 nuevos.
+- Menos aplicaciones capaces de tomar el tenant.
+
 ## D1. Iniciativa: Cuentas de emergencia (n.º 24 del catálogo)
 
 Cualquier inicio de sesión con una cuenta de emergencia, o cualquier cambio en ella, genera una alerta inmediata, y cada mes se comprueba que estas cuentas siguen operativas y correctamente excluidas.
@@ -276,98 +368,6 @@ El inventario y las comparaciones son automatización (nivel 1). El agente aport
 - Delegación de administración precisa y verificable.
 - Menos privilegios ocultos en roles personalizados.
 - Base para ampliar la delegación a delegaciones o filiales sin perder el control.
-
-## D4. Iniciativa: Service principals con roles o permisos de nivel 0 (n.º 27 del catálogo) 🟢
-
-Detecta las aplicaciones y service principals que, por roles de directorio o por permisos de Graph, pueden hacerse con el control del tenant, y vigila quién puede modificarlas.
-
-### D4.1 Qué hace y para qué sirve
-
-Los atacantes ya no buscan solo administradores globales: buscan aplicaciones con permisos que equivalen a serlo. Un service principal con el permiso RoleManagement.ReadWrite.Directory puede asignarse cualquier rol; uno con AppRoleAssignment.ReadWrite.All puede concederse cualquier permiso; y quien es owner de esa aplicación puede añadirle una credencial y actuar como ella. Esta iniciativa inventaría las identidades de carga de trabajo con roles de directorio privilegiados o con permisos de Graph de nivel 0, identifica sus owners y quién puede añadir credenciales, y avisa de cualquier asignación nueva. Sirve para cerrar los caminos de escalada de privilegios que no pasan por cuentas de usuario.
-
-### D4.2 Cómo se podría agentizar
-
-El agente reconstruye los caminos de escalada: quién puede modificar esta aplicación, qué puede hacer la aplicación y qué podría conseguir un atacante, y los explica en lenguaje claro. Propone cómo cortar cada camino (quitar un owner, reducir un permiso, aislar la aplicación). Los cambios los aprueba seguridad.
-
-### D4.3 Pasos para hacerlo realidad
-
-**Fase 1. Definir el nivel 0**
-
-1. Roles de directorio privilegiados: Global Administrator, Privileged Role Administrator, Privileged Authentication Administrator, Application Administrator, Cloud Application Administrator, Hybrid Identity Administrator, Conditional Access Administrator, Security Administrator y Exchange Administrator.
-2. Permisos de Graph de nivel 0: RoleManagement.ReadWrite.Directory, AppRoleAssignment.ReadWrite.All, Application.ReadWrite.All, Directory.ReadWrite.All, Policy.ReadWrite.ConditionalAccess, UserAuthenticationMethod.ReadWrite.All, Group.ReadWrite.All y Domain.ReadWrite.All.
-
-**Fase 2. Inventario**
-
-1. Roles: `Get-MgRoleManagementDirectoryRoleAssignment -All -ExpandProperty principal` y quedarse con los de tipo service principal.
-2. Permisos: para cada service principal, `Get-MgServicePrincipalAppRoleAssignment` y comparar el `appRoleId` con los permisos de Graph de nivel 0.
-3. Owners de la aplicación y del service principal (`Get-MgApplicationOwner`, `Get-MgServicePrincipalOwner`).
-4. Credenciales: número de secretos y certificados y su caducidad.
-
-**Fase 3. Caminos de escalada**
-
-1. Para cada aplicación de nivel 0, listar quién puede añadirle credenciales: sus owners y quien tenga Application Administrator o Cloud Application Administrator.
-2. Marcar owners que son cuentas normales (no de administración, iniciativa D6) o que están deshabilitados.
-3. Marcar aplicaciones multitenant de terceros con estos permisos.
-
-**Fase 4. Alertas**
-
-1. KQL en AuditLogs: `Add app role assignment to service principal` y `Add member to role` cuando el destino es un service principal, filtrando por los permisos y roles de nivel 0.
-2. Alerta también en `Add owner to application` y `Add service principal credentials` sobre aplicaciones de nivel 0.
-
-**Fase 5. Corrección**
-
-1. Quitar owners innecesarios y dejar como owners solo cuentas de administración dedicadas.
-2. Reducir permisos: por ejemplo, de Directory.ReadWrite.All a User.ReadWrite.All si basta.
-3. Para Graph, usar RBAC de aplicaciones de Exchange o unidades administrativas cuando el producto lo permita.
-4. Revisión trimestral de la lista con seguridad.
-
-**Fase 6. Capa de agente**
-
-1. El agente explica cada camino de escalada y propone cómo cortarlo.
-2. Las correcciones las aprueba seguridad.
-
-### D4.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: RoleManagement.Read.Directory, Application.Read.All, Directory.Read.All.
-- Log Analytics con AuditLogs para las alertas.
-- Licencia: Free; P1 para exportar registros.
-
-### D4.5 Problema
-
-Las aplicaciones con permisos de nivel 0 son tan peligrosas como un administrador global, pero no tienen MFA, no pasan por PIM y sus owners suelen ser desarrolladores con cuentas normales. Es una vía de escalada habitual en los ataques a tenants.
-
-### D4.6 Solución propuesta
-
-1. Definir qué roles y permisos son de nivel 0.
-2. Inventariar las identidades de carga de trabajo que los tienen.
-3. Identificar quién puede modificarlas.
-4. Alertar de cualquier asignación nueva y corregir los caminos de escalada.
-
-### D4.7 Automatización frente a agentización
-
-El inventario y las alertas son automatización (nivel 1 y 2). El análisis de caminos de escalada es agentizable. Las correcciones son decisiones de seguridad.
-
-### D4.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph RoleManagement.Read.Directory | Lectura de roles | Inventario |
-| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones y permisos | Inventario |
-| Log Analytics | AuditLogs | Alertas |
-| Licencias | Free; P1 para exportar registros | Registros |
-
-### D4.9 Riesgos
-
-- **Quitar un permiso que una integración crítica necesita**. Mitigación: análisis con el owner y prueba en preproducción.
-- **Lista de nivel 0 incompleta**. Mitigación: revisar la lista con cada cambio de Microsoft.
-- **Alertas ruidosas**. Mitigación: filtrar solo los roles y permisos de nivel 0.
-
-### D4.10 Valor
-
-- Caminos de escalada visibles y cerrados.
-- Alerta inmediata ante permisos de nivel 0 nuevos.
-- Menos aplicaciones capaces de tomar el tenant.
 
 ## D5. Iniciativa: Roles privilegiados y grupos (n.º 28 del catálogo)
 

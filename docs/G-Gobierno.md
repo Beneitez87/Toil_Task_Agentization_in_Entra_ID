@@ -2,6 +2,96 @@
 
 Más allá de la seguridad, la administración de identidades genera trabajo de gestión: licencias, solicitudes, revisiones periódicas, evidencias para auditoría. Estas siete iniciativas lo convierten en procesos que funcionan solos y dejan rastro.
 
+## G3. Iniciativa: Cambios y retiradas anunciados por Microsoft (n.º 49 del catálogo) 🟢
+
+Lee cada día el Centro de mensajes y el estado del servicio de Microsoft 365, filtra lo que afecta a Entra ID, evalúa el impacto en el tenant y lo convierte en tareas con fecha.
+
+### G3.1 Qué hace y para qué sirve
+
+Microsoft cambia Entra ID constantemente: retira módulos de PowerShell, cambia valores predeterminados, impone MFA en portales de administración, retira métodos de autenticación. Cada cambio llega como un mensaje más en el Centro de mensajes, entre cientos, y es fácil enterarse cuando ya ha roto algo. Esta iniciativa lee esos mensajes por la API, filtra los de identidad, comprueba si afectan al tenant (por ejemplo, si algún runbook sigue usando un módulo que se retira) y crea una tarea con la fecha límite. También avisa de las incidencias de servicio de Entra en curso. Sirve para adelantarse a los cambios en lugar de sufrirlos.
+
+### G3.2 Cómo se podría agentizar
+
+El agente lee cada mensaje, lo resume en dos líneas, evalúa si afecta al tenant consultando la configuración real (scripts del repositorio, directivas, métodos habilitados) y propone las acciones. Durante una incidencia de servicio, redacta el aviso a los usuarios.
+
+### G3.3 Pasos para hacerlo realidad
+
+**Fase 1. Permisos**
+
+1. Conceder a la identidad administrada ServiceMessage.Read.All y ServiceHealth.Read.All.
+2. Reutilizar el canal de Teams y Azure OpenAI de la plataforma (sección Plataforma base).
+
+**Fase 2. Lectura diaria**
+
+1. Runbook: `Get-MgServiceAnnouncementMessage -All -Filter "lastModifiedDateTime ge {ayer}"`.
+2. Filtrar por `services` que contengan Microsoft Entra, Identity Service o Microsoft 365 suite, y por palabras clave (authentication, conditional access, PowerShell, retirement).
+3. Guardar en la tabla `MensajesMicrosoft` con `actionRequiredByDateTime`.
+
+**Fase 3. Evaluación de impacto**
+
+1. Buscar en el repositorio de runbooks referencias a lo que se retira (por ejemplo módulos AzureAD o MSOnline, versiones de API).
+2. Comprobar la configuración afectada en el tenant (métodos de autenticación habilitados, directivas, aplicaciones con permisos heredados).
+3. Clasificar: afecta, no afecta o no se puede saber.
+
+**Fase 4. Tareas**
+
+1. Crear un elemento de trabajo por mensaje que afecta (Azure DevOps o Planner), con fecha límite y responsable.
+2. Resumen semanal en Teams con los cambios de la semana y las fechas próximas.
+
+**Fase 5. Incidencias de servicio**
+
+1. Cada 15 minutos: `Get-MgServiceAnnouncementIssue -Filter "isResolved eq false"` para los servicios de identidad.
+2. Aviso inmediato a Teams y propuesta de mensaje para los usuarios.
+
+**Fase 6. Capa de agente**
+
+1. El agente resume y evalúa el impacto de cada mensaje.
+2. Las tareas las revisa el responsable de identidad.
+
+### G3.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: ServiceMessage.Read.All, ServiceHealth.Read.All.
+- Acceso de lectura al repositorio de runbooks.
+- Azure OpenAI para los resúmenes.
+- Licencia: Free.
+
+### G3.5 Problema
+
+Los cambios de Microsoft se descubren cuando algo deja de funcionar: un script que usaba un módulo retirado, administradores bloqueados por la MFA obligatoria. El Centro de mensajes tiene demasiado volumen para leerlo a mano.
+
+### G3.6 Solución propuesta
+
+1. Leer cada día los mensajes y filtrar los de identidad.
+2. Evaluar el impacto en el tenant.
+3. Convertirlos en tareas con fecha.
+4. Avisar de las incidencias de servicio en curso.
+
+### G3.7 Automatización frente a agentización
+
+La lectura y el filtrado son automatización (nivel 1). El resumen y la evaluación de impacto son agentizables, porque exigen entender el mensaje y compararlo con el entorno.
+
+### G3.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph ServiceMessage.Read.All | Centro de mensajes | Cambios |
+| Graph ServiceHealth.Read.All | Estado del servicio | Incidencias |
+| Repositorio | Lectura | Evaluar impacto |
+| Licencias | Free | APIs de Microsoft 365 |
+
+### G3.9 Riesgos
+
+- **Evaluación de impacto errónea**. Mitigación: revisión humana de los mensajes marcados como no afecta con fecha próxima.
+- **Ruido**. Mitigación: filtros por servicio y palabras clave.
+- **Dependencia de la redacción de Microsoft**. Mitigación: el enlace al mensaje original acompaña siempre al resumen.
+
+### G3.10 Valor
+
+- Ningún cambio de Microsoft por sorpresa.
+- Tareas con fecha antes de la fecha límite.
+- Comunicación rápida durante incidencias.
+
 ## G1. Iniciativa: Licencias (n.º 47 del catálogo)
 
 Un informe semanal detecta los errores de asignación de licencias por grupo, avisa cuando queden pocas licencias libres de un producto y lista las licencias asignadas a cuentas que no las usan.
@@ -184,96 +274,6 @@ El seguimiento, los recordatorios y la aplicación de decisiones son automatizac
 - Revisiones completadas a tiempo y con decisiones informadas.
 - Evidencia sólida de control de accesos para auditorías.
 - Menos accesos acumulados sin justificación.
-
-## G3. Iniciativa: Cambios y retiradas anunciados por Microsoft (n.º 49 del catálogo) 🟢
-
-Lee cada día el Centro de mensajes y el estado del servicio de Microsoft 365, filtra lo que afecta a Entra ID, evalúa el impacto en el tenant y lo convierte en tareas con fecha.
-
-### G3.1 Qué hace y para qué sirve
-
-Microsoft cambia Entra ID constantemente: retira módulos de PowerShell, cambia valores predeterminados, impone MFA en portales de administración, retira métodos de autenticación. Cada cambio llega como un mensaje más en el Centro de mensajes, entre cientos, y es fácil enterarse cuando ya ha roto algo. Esta iniciativa lee esos mensajes por la API, filtra los de identidad, comprueba si afectan al tenant (por ejemplo, si algún runbook sigue usando un módulo que se retira) y crea una tarea con la fecha límite. También avisa de las incidencias de servicio de Entra en curso. Sirve para adelantarse a los cambios en lugar de sufrirlos.
-
-### G3.2 Cómo se podría agentizar
-
-El agente lee cada mensaje, lo resume en dos líneas, evalúa si afecta al tenant consultando la configuración real (scripts del repositorio, directivas, métodos habilitados) y propone las acciones. Durante una incidencia de servicio, redacta el aviso a los usuarios.
-
-### G3.3 Pasos para hacerlo realidad
-
-**Fase 1. Permisos**
-
-1. Conceder a la identidad administrada ServiceMessage.Read.All y ServiceHealth.Read.All.
-2. Reutilizar el canal de Teams y Azure OpenAI de la plataforma (sección Plataforma base).
-
-**Fase 2. Lectura diaria**
-
-1. Runbook: `Get-MgServiceAnnouncementMessage -All -Filter "lastModifiedDateTime ge {ayer}"`.
-2. Filtrar por `services` que contengan Microsoft Entra, Identity Service o Microsoft 365 suite, y por palabras clave (authentication, conditional access, PowerShell, retirement).
-3. Guardar en la tabla `MensajesMicrosoft` con `actionRequiredByDateTime`.
-
-**Fase 3. Evaluación de impacto**
-
-1. Buscar en el repositorio de runbooks referencias a lo que se retira (por ejemplo módulos AzureAD o MSOnline, versiones de API).
-2. Comprobar la configuración afectada en el tenant (métodos de autenticación habilitados, directivas, aplicaciones con permisos heredados).
-3. Clasificar: afecta, no afecta o no se puede saber.
-
-**Fase 4. Tareas**
-
-1. Crear un elemento de trabajo por mensaje que afecta (Azure DevOps o Planner), con fecha límite y responsable.
-2. Resumen semanal en Teams con los cambios de la semana y las fechas próximas.
-
-**Fase 5. Incidencias de servicio**
-
-1. Cada 15 minutos: `Get-MgServiceAnnouncementIssue -Filter "isResolved eq false"` para los servicios de identidad.
-2. Aviso inmediato a Teams y propuesta de mensaje para los usuarios.
-
-**Fase 6. Capa de agente**
-
-1. El agente resume y evalúa el impacto de cada mensaje.
-2. Las tareas las revisa el responsable de identidad.
-
-### G3.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: ServiceMessage.Read.All, ServiceHealth.Read.All.
-- Acceso de lectura al repositorio de runbooks.
-- Azure OpenAI para los resúmenes.
-- Licencia: Free.
-
-### G3.5 Problema
-
-Los cambios de Microsoft se descubren cuando algo deja de funcionar: un script que usaba un módulo retirado, administradores bloqueados por la MFA obligatoria. El Centro de mensajes tiene demasiado volumen para leerlo a mano.
-
-### G3.6 Solución propuesta
-
-1. Leer cada día los mensajes y filtrar los de identidad.
-2. Evaluar el impacto en el tenant.
-3. Convertirlos en tareas con fecha.
-4. Avisar de las incidencias de servicio en curso.
-
-### G3.7 Automatización frente a agentización
-
-La lectura y el filtrado son automatización (nivel 1). El resumen y la evaluación de impacto son agentizables, porque exigen entender el mensaje y compararlo con el entorno.
-
-### G3.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph ServiceMessage.Read.All | Centro de mensajes | Cambios |
-| Graph ServiceHealth.Read.All | Estado del servicio | Incidencias |
-| Repositorio | Lectura | Evaluar impacto |
-| Licencias | Free | APIs de Microsoft 365 |
-
-### G3.9 Riesgos
-
-- **Evaluación de impacto errónea**. Mitigación: revisión humana de los mensajes marcados como no afecta con fecha próxima.
-- **Ruido**. Mitigación: filtros por servicio y palabras clave.
-- **Dependencia de la redacción de Microsoft**. Mitigación: el enlace al mensaje original acompaña siempre al resumen.
-
-### G3.10 Valor
-
-- Ningún cambio de Microsoft por sorpresa.
-- Tareas con fecha antes de la fecha límite.
-- Comunicación rápida durante incidencias.
 
 ## G4. Iniciativa: Copia y control de deriva de la configuración (n.º 50 del catálogo)
 

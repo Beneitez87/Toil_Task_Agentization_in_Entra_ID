@@ -116,6 +116,111 @@ El núcleo es automatización pura (nivel 2, avisar): fechas y umbrales son dete
 - Inventario vivo de apps y owners como efecto secundario.
 - Piloto de bajo riesgo: solo lee del directorio y envía correos, sin modificar nada.
 
+## A5. Iniciativa: Permisos excesivos y apps sin uso (n.º 5 del catálogo) 🟢
+
+Un informe mensual identifica las aplicaciones con permisos de Graph peligrosos, los consentimientos amplios concedidos por usuarios y las apps que nadie usa desde hace 90 días, y pide a cada owner que justifique o retire.
+
+### A5.1 Qué hace y para qué sirve
+
+Cada mes se recorren todas las aplicaciones del tenant con sus permisos de Graph, tanto los de aplicación como los delegados que hayan concedido los usuarios, y se cruzan con su última actividad. Se clasifican en cuatro grupos: con permisos de alto riesgo y en uso, con permisos de alto riesgo y sin uso, sin uso en general, y sin owner. Cada owner recibe su lista y debe justificar o retirar; las apps sin uso ni justificación se deshabilitan, sin borrarlas, para poder volver atrás. Sirve para cerrar una de las vías de ataque más explotadas en Microsoft 365: aplicaciones olvidadas con permisos como leer todo el correo o escribir en el directorio.
+
+### A5.2 Cómo se podría agentizar
+
+El agente traduce los permisos técnicos a riesgos que el owner entiende. En lugar de «la app tiene Mail.ReadWrite», explica «esta aplicación puede leer, modificar y borrar el correo de cualquier persona de la empresa sin que nadie inicie sesión». Después propone una alternativa más acotada, como Sites.Selected en lugar de acceso a todos los sitios de SharePoint, o RBAC for Applications para limitar el correo a un buzón. También puede investigar una app de terceros desconocida: quién es el editor, cuándo se concedió el consentimiento y quién lo hizo, y si su uso encaja con lo que dice hacer.
+
+### A5.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. Completar la plataforma base (Automation Account con identidad administrada, Storage Account y buzón de envío).
+2. Conceder a la identidad administrada, con `New-MgServicePrincipalAppRoleAssignment`, los permisos de lectura `Application.Read.All`, `DelegatedPermissionGrant.Read.All` y `AuditLog.Read.All`.
+3. Crear en la Storage Account el contenedor `informes-permisos` y la tabla `JustificacionesApps`.
+4. Definir con seguridad la lista de permisos de alto riesgo y guardarla como JSON en el contenedor: `Mail.ReadWrite`, `Mail.Send`, `Files.ReadWrite.All`, `Sites.FullControl.All`, `Directory.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `AppRoleAssignment.ReadWrite.All`, `Application.ReadWrite.All`, `User.ReadWrite.All`, entre otros.
+5. Acordar con seguridad el umbral de inactividad (por ejemplo, 90 días) y el plazo de respuesta de los owners.
+
+**Fase 2. Desarrollo del runbook de inventario**
+
+1. Crear el runbook `Get-InformePermisosApps` en PowerShell 7.4 y conectar con `Connect-MgGraph -Identity`.
+2. Leer el service principal de Microsoft Graph y crear un diccionario appRoleId → nombre a partir de su propiedad `appRoles`.
+3. Hacer lo mismo con los service principals de Exchange Online y SharePoint, que también exponen permisos sensibles.
+4. Leer todos los service principals: `Get-MgServicePrincipal -All -Property id,appId,displayName,appOwnerOrganizationId,servicePrincipalType,accountEnabled`.
+5. Para cada uno, leer los permisos de aplicación concedidos con `Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId <id>`.
+6. Leer los permisos delegados con `Get-MgServicePrincipalOauth2PermissionGrant -ServicePrincipalId <id>`, separando los de todo el tenant (`consentType AllPrincipals`) de los de usuarios concretos.
+7. Obtener la última actividad con `Invoke-MgGraphRequest -Method GET -Uri 'https://graph.microsoft.com/beta/reports/servicePrincipalSignInActivities'` y paginar con `@odata.nextLink`.
+8. Obtener los owners de cada app con `Get-MgServicePrincipalOwner`.
+9. Clasificar cada app: alto riesgo y en uso; alto riesgo sin uso; sin uso; sin owner; o sin hallazgos.
+10. Exportar el resultado a CSV y subirlo al contenedor con `Set-AzStorageBlobContent`.
+11. Enviar a cada owner su lista con permisos, última actividad y un enlace para justificar (formulario de Microsoft Forms o lista de SharePoint).
+12. Guardar en la tabla la fecha de envío y la fecha límite de respuesta.
+
+**Fase 3. Runbook de retirada (separado y con aprobación)**
+
+1. Crear una segunda identidad o Automation Account solo para la retirada, con `Application.ReadWrite.All` y `AppRoleAssignment.ReadWrite.All`.
+2. El runbook recibe una lista de apps ya aprobada por el equipo de identidad, nunca la genera solo.
+3. Para cada app: exportar a JSON su configuración y permisos (para poder restaurarlos), quitar permisos de aplicación con `Remove-MgServicePrincipalAppRoleAssignment`, quitar los delegados con `Remove-MgOauth2PermissionGrant` y deshabilitarla con `Update-MgServicePrincipal -ServicePrincipalId <id> -AccountEnabled:$false`.
+4. No borrar ninguna app en esta fase; el borrado se decide a los 90 días si nadie la reclama.
+
+**Fase 4. Pruebas y producción**
+
+1. Ejecutar el inventario y revisar a mano las diez apps de mayor riesgo para validar la clasificación.
+2. Programar el inventario una vez al mes con `New-AzAutomationSchedule`.
+3. Crear un recordatorio a los 15 días para los owners que no han respondido y escalar a su manager a los 30.
+4. Medir cada mes el número de permisos de alto riesgo y de apps sin uso.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Enviar a Azure OpenAI cada permiso con su descripción oficial y pedir una explicación del riesgo en lenguaje llano.
+2. Pedir también una alternativa más acotada (por ejemplo, `Sites.Selected` o RBAC for Applications) e incluirla en el correo al owner.
+3. Para apps de terceros desconocidas, pedir al agente un resumen del editor, la fecha del consentimiento y quién lo dio, leyendo los AuditLogs.
+
+### A5.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph lectura: Application.Read.All, DelegatedPermissionGrant.Read.All, AuditLog.Read.All.
+- Graph escritura (solo runbook de retirada): Application.ReadWrite.All y AppRoleAssignment.ReadWrite.All, con aprobación previa.
+- Storage Account (blob para informes, Table para justificaciones).
+- Mail.Send limitado a un buzón compartido con RBAC for Applications de Exchange Online (New-ManagementScope + New-ManagementRoleAssignment -Role "Application Mail.Send").
+- Licencia: P1 (informes de actividad de service principals). Opcional: app governance de Defender for Cloud Apps.
+
+### A5.5 Problema
+
+Con los años, el tenant acumula cientos de aplicaciones: integraciones de proyectos cerrados, pruebas de concepto y apps de terceros a las que un usuario dio consentimiento. Algunas tienen permisos como `Directory.ReadWrite.All` o `Mail.ReadWrite` sobre toda la organización. Nadie revisa si siguen haciendo falta, y una app olvidada con permisos amplios es una vía de ataque muy apreciada.
+
+### A5.6 Solución propuesta
+
+1. Mantener una lista de permisos de alto riesgo (escritura en directorio, correo, archivos, roles).
+2. Cada mes, el runbook recorre los service principals y sus permisos de aplicación y delegados.
+3. Cruza esos datos con la última actividad de inicio de sesión de cada service principal.
+4. Clasifica: alto riesgo en uso, alto riesgo sin uso, sin uso y sin owner.
+5. Envía a cada owner su lista con dos opciones: justificar o retirar. Las apps sin owner van al equipo de identidad.
+6. Las apps sin uso ni justificación se deshabilitan (no se borran) tras un plazo, de modo que la marcha atrás es inmediata.
+
+### A5.7 Automatización frente a agentización
+
+Inventariar y clasificar es automatización (nivel 1). El agente aporta en el nivel 3: lee la descripción de cada permiso, explica al owner en lenguaje llano qué podría hacer un atacante con él y sugiere un permiso más acotado (por ejemplo, `Sites.Selected` en lugar de `Sites.ReadWrite.All`). Microsoft ha anunciado agentes de Entra para priorizar apps de riesgo y contactar con sus owners, que conviene evaluar.
+
+### A5.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `Application.Read.All` (aplicación) | Apps, service principals, permisos de aplicación y owners | Inventario |
+| `DelegatedPermissionGrant.Read.All` (aplicación) | Consentimientos delegados concedidos | Detectar consentimientos amplios |
+| `AuditLog.Read.All` (aplicación) | Actividad de inicio de sesión de service principals | Detectar apps sin uso |
+| `Application.ReadWrite.OwnedBy` o rol acotado | Solo en la identidad que deshabilita, separada | Deshabilitar apps aprobadas para retirada |
+| Licencia de Entra ID | P1 para la actividad de inicio de sesión | Sin ella solo hay inventario de permisos |
+
+### A5.9 Riesgos
+
+- **Deshabilitar una app crítica poco usada**, como un proceso de cierre anual. Mitigación: deshabilitar en lugar de borrar y avisar con antelación.
+- **Lista de alto riesgo incompleta**. Mitigación: revisarla cada trimestre con el equipo de seguridad.
+- **Consentimiento de usuarios abierto**: el problema se regenera. Mitigación: restringir el consentimiento de usuario y activar el flujo de aprobación de administrador.
+
+### A5.10 Valor
+
+- Reducción de una de las vías de ataque más explotadas en tenants de Microsoft 365.
+- Inventario de permisos listo para auditorías.
+- Complementa la iniciativa 1: menos apps significa menos credenciales que vigilar.
+
 ## A2. Iniciativa: Certificados de firma SAML de las enterprise apps (n.º 2 del catálogo)
 
 Vigila la caducidad de los certificados con los que Entra firma los tokens SAML de cada aplicación empresarial y coordina su renovación con el proveedor antes de que el inicio de sesión deje de funcionar.
@@ -398,111 +503,6 @@ El inventario y el cambio son automatización (nivel 1 y nivel 3, con aprobació
 - Mínimo privilegio en las aplicaciones con un cambio sencillo y reversible.
 - Menos superficie para invitados y cuentas comprometidas.
 - Inventario de quién usa cada aplicación.
-
-## A5. Iniciativa: Permisos excesivos y apps sin uso (n.º 5 del catálogo) 🟢
-
-Un informe mensual identifica las aplicaciones con permisos de Graph peligrosos, los consentimientos amplios concedidos por usuarios y las apps que nadie usa desde hace 90 días, y pide a cada owner que justifique o retire.
-
-### A5.1 Qué hace y para qué sirve
-
-Cada mes se recorren todas las aplicaciones del tenant con sus permisos de Graph, tanto los de aplicación como los delegados que hayan concedido los usuarios, y se cruzan con su última actividad. Se clasifican en cuatro grupos: con permisos de alto riesgo y en uso, con permisos de alto riesgo y sin uso, sin uso en general, y sin owner. Cada owner recibe su lista y debe justificar o retirar; las apps sin uso ni justificación se deshabilitan, sin borrarlas, para poder volver atrás. Sirve para cerrar una de las vías de ataque más explotadas en Microsoft 365: aplicaciones olvidadas con permisos como leer todo el correo o escribir en el directorio.
-
-### A5.2 Cómo se podría agentizar
-
-El agente traduce los permisos técnicos a riesgos que el owner entiende. En lugar de «la app tiene Mail.ReadWrite», explica «esta aplicación puede leer, modificar y borrar el correo de cualquier persona de la empresa sin que nadie inicie sesión». Después propone una alternativa más acotada, como Sites.Selected en lugar de acceso a todos los sitios de SharePoint, o RBAC for Applications para limitar el correo a un buzón. También puede investigar una app de terceros desconocida: quién es el editor, cuándo se concedió el consentimiento y quién lo hizo, y si su uso encaja con lo que dice hacer.
-
-### A5.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. Completar la plataforma base (Automation Account con identidad administrada, Storage Account y buzón de envío).
-2. Conceder a la identidad administrada, con `New-MgServicePrincipalAppRoleAssignment`, los permisos de lectura `Application.Read.All`, `DelegatedPermissionGrant.Read.All` y `AuditLog.Read.All`.
-3. Crear en la Storage Account el contenedor `informes-permisos` y la tabla `JustificacionesApps`.
-4. Definir con seguridad la lista de permisos de alto riesgo y guardarla como JSON en el contenedor: `Mail.ReadWrite`, `Mail.Send`, `Files.ReadWrite.All`, `Sites.FullControl.All`, `Directory.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`, `AppRoleAssignment.ReadWrite.All`, `Application.ReadWrite.All`, `User.ReadWrite.All`, entre otros.
-5. Acordar con seguridad el umbral de inactividad (por ejemplo, 90 días) y el plazo de respuesta de los owners.
-
-**Fase 2. Desarrollo del runbook de inventario**
-
-1. Crear el runbook `Get-InformePermisosApps` en PowerShell 7.4 y conectar con `Connect-MgGraph -Identity`.
-2. Leer el service principal de Microsoft Graph y crear un diccionario appRoleId → nombre a partir de su propiedad `appRoles`.
-3. Hacer lo mismo con los service principals de Exchange Online y SharePoint, que también exponen permisos sensibles.
-4. Leer todos los service principals: `Get-MgServicePrincipal -All -Property id,appId,displayName,appOwnerOrganizationId,servicePrincipalType,accountEnabled`.
-5. Para cada uno, leer los permisos de aplicación concedidos con `Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId <id>`.
-6. Leer los permisos delegados con `Get-MgServicePrincipalOauth2PermissionGrant -ServicePrincipalId <id>`, separando los de todo el tenant (`consentType AllPrincipals`) de los de usuarios concretos.
-7. Obtener la última actividad con `Invoke-MgGraphRequest -Method GET -Uri 'https://graph.microsoft.com/beta/reports/servicePrincipalSignInActivities'` y paginar con `@odata.nextLink`.
-8. Obtener los owners de cada app con `Get-MgServicePrincipalOwner`.
-9. Clasificar cada app: alto riesgo y en uso; alto riesgo sin uso; sin uso; sin owner; o sin hallazgos.
-10. Exportar el resultado a CSV y subirlo al contenedor con `Set-AzStorageBlobContent`.
-11. Enviar a cada owner su lista con permisos, última actividad y un enlace para justificar (formulario de Microsoft Forms o lista de SharePoint).
-12. Guardar en la tabla la fecha de envío y la fecha límite de respuesta.
-
-**Fase 3. Runbook de retirada (separado y con aprobación)**
-
-1. Crear una segunda identidad o Automation Account solo para la retirada, con `Application.ReadWrite.All` y `AppRoleAssignment.ReadWrite.All`.
-2. El runbook recibe una lista de apps ya aprobada por el equipo de identidad, nunca la genera solo.
-3. Para cada app: exportar a JSON su configuración y permisos (para poder restaurarlos), quitar permisos de aplicación con `Remove-MgServicePrincipalAppRoleAssignment`, quitar los delegados con `Remove-MgOauth2PermissionGrant` y deshabilitarla con `Update-MgServicePrincipal -ServicePrincipalId <id> -AccountEnabled:$false`.
-4. No borrar ninguna app en esta fase; el borrado se decide a los 90 días si nadie la reclama.
-
-**Fase 4. Pruebas y producción**
-
-1. Ejecutar el inventario y revisar a mano las diez apps de mayor riesgo para validar la clasificación.
-2. Programar el inventario una vez al mes con `New-AzAutomationSchedule`.
-3. Crear un recordatorio a los 15 días para los owners que no han respondido y escalar a su manager a los 30.
-4. Medir cada mes el número de permisos de alto riesgo y de apps sin uso.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Enviar a Azure OpenAI cada permiso con su descripción oficial y pedir una explicación del riesgo en lenguaje llano.
-2. Pedir también una alternativa más acotada (por ejemplo, `Sites.Selected` o RBAC for Applications) e incluirla en el correo al owner.
-3. Para apps de terceros desconocidas, pedir al agente un resumen del editor, la fecha del consentimiento y quién lo dio, leyendo los AuditLogs.
-
-### A5.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph lectura: Application.Read.All, DelegatedPermissionGrant.Read.All, AuditLog.Read.All.
-- Graph escritura (solo runbook de retirada): Application.ReadWrite.All y AppRoleAssignment.ReadWrite.All, con aprobación previa.
-- Storage Account (blob para informes, Table para justificaciones).
-- Mail.Send limitado a un buzón compartido con RBAC for Applications de Exchange Online (New-ManagementScope + New-ManagementRoleAssignment -Role "Application Mail.Send").
-- Licencia: P1 (informes de actividad de service principals). Opcional: app governance de Defender for Cloud Apps.
-
-### A5.5 Problema
-
-Con los años, el tenant acumula cientos de aplicaciones: integraciones de proyectos cerrados, pruebas de concepto y apps de terceros a las que un usuario dio consentimiento. Algunas tienen permisos como `Directory.ReadWrite.All` o `Mail.ReadWrite` sobre toda la organización. Nadie revisa si siguen haciendo falta, y una app olvidada con permisos amplios es una vía de ataque muy apreciada.
-
-### A5.6 Solución propuesta
-
-1. Mantener una lista de permisos de alto riesgo (escritura en directorio, correo, archivos, roles).
-2. Cada mes, el runbook recorre los service principals y sus permisos de aplicación y delegados.
-3. Cruza esos datos con la última actividad de inicio de sesión de cada service principal.
-4. Clasifica: alto riesgo en uso, alto riesgo sin uso, sin uso y sin owner.
-5. Envía a cada owner su lista con dos opciones: justificar o retirar. Las apps sin owner van al equipo de identidad.
-6. Las apps sin uso ni justificación se deshabilitan (no se borran) tras un plazo, de modo que la marcha atrás es inmediata.
-
-### A5.7 Automatización frente a agentización
-
-Inventariar y clasificar es automatización (nivel 1). El agente aporta en el nivel 3: lee la descripción de cada permiso, explica al owner en lenguaje llano qué podría hacer un atacante con él y sugiere un permiso más acotado (por ejemplo, `Sites.Selected` en lugar de `Sites.ReadWrite.All`). Microsoft ha anunciado agentes de Entra para priorizar apps de riesgo y contactar con sus owners, que conviene evaluar.
-
-### A5.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `Application.Read.All` (aplicación) | Apps, service principals, permisos de aplicación y owners | Inventario |
-| `DelegatedPermissionGrant.Read.All` (aplicación) | Consentimientos delegados concedidos | Detectar consentimientos amplios |
-| `AuditLog.Read.All` (aplicación) | Actividad de inicio de sesión de service principals | Detectar apps sin uso |
-| `Application.ReadWrite.OwnedBy` o rol acotado | Solo en la identidad que deshabilita, separada | Deshabilitar apps aprobadas para retirada |
-| Licencia de Entra ID | P1 para la actividad de inicio de sesión | Sin ella solo hay inventario de permisos |
-
-### A5.9 Riesgos
-
-- **Deshabilitar una app crítica poco usada**, como un proceso de cierre anual. Mitigación: deshabilitar en lugar de borrar y avisar con antelación.
-- **Lista de alto riesgo incompleta**. Mitigación: revisarla cada trimestre con el equipo de seguridad.
-- **Consentimiento de usuarios abierto**: el problema se regenera. Mitigación: restringir el consentimiento de usuario y activar el flujo de aprobación de administrador.
-
-### A5.10 Valor
-
-- Reducción de una de las vías de ataque más explotadas en tenants de Microsoft 365.
-- Inventario de permisos listo para auditorías.
-- Complementa la iniciativa 1: menos apps significa menos credenciales que vigilar.
 
 ## A6. Iniciativa: Sustitución de secretos por federación de identidades (n.º 6 del catálogo)
 
