@@ -71,7 +71,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 59. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Sin licencia de Entra | Medio | Muy alto |
 | 60. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Sin licencia de Entra | Medio | Muy alto |
 
-Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. Dentro de cada categoría, las iniciativas están ordenadas de menor a mayor esfuerzo y numeradas de forma correlativa. «Free» significa que basta con la edición gratuita de Entra ID.
+Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. Dentro de cada categoría, las iniciativas están ordenadas de menor a mayor esfuerzo y numeradas de forma correlativa. «Free» significa que basta con la edición gratuita de Entra ID. Al final, el apartado Reserva conserva tres iniciativas retiradas del catálogo por si se quieren recuperar.
 
 Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 10, la 13 y la 47. Para una primera selección de diez, añadiríamos la 4, la 24, la 31, la 35, la 58 y la 59, que cubren los riesgos más graves con un esfuerzo contenido.
 
@@ -226,6 +226,7 @@ Las fechas son orientativas y dependen de la disponibilidad del equipo; la secue
 - [F. Protección y respuesta](docs/F-Proteccion.md)
 - [G. Gobierno y operaciones](docs/G-Gobierno.md)
 - [H. AD on-premises e híbrido](docs/H-AD-e-hibrido.md)
+- [Reserva](docs/Reserva.md)
 
 ## Fuentes
 
