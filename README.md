@@ -11,27 +11,27 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | Iniciativa | Categoría | Automatización | Agentización | Licencia mínima | Esfuerzo | Valor |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1. Caducidad de secretos y certificados | A. Aplicaciones | Alta | Baja | Free | Bajo | Alto |
-| 2. Solicitudes de consentimiento | A. Aplicaciones | Media | Alta | Free | Bajo | Medio |
-| 3. Higiene de configuración de apps | A. Aplicaciones | Alta | Media | Free | Bajo | Medio |
-| 4. Certificados de firma SAML | A. Aplicaciones | Alta | Media | Free | Bajo | Alto |
-| 5. Apps y service principals sin owner | A. Aplicaciones | Alta | Alta | Free | Bajo | Alto |
-| 6. Permisos excesivos y apps sin uso | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
-| 7. Credenciales añadidas a apps | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
-| 8. De secretos a federación de identidades | A. Aplicaciones | Media | Media | Free (Workload ID Premium para restringir) | Medio | Alto |
-| 9. Calidad de datos del directorio | B. Ciclo de vida | Media | Alta | Free | Bajo | Medio |
-| 10. Cuentas no personales | B. Ciclo de vida | Alta | Media | Free | Bajo | Alto |
-| 11. Cuentas inactivas e invitados | B. Ciclo de vida | Alta | Media | P1 | Medio | Alto |
-| 12. Cambios de puesto | B. Ciclo de vida | Media | Alta | P1 | Medio | Alto |
-| 13. Ausencias largas y recontrataciones | B. Ciclo de vida | Alta | Media | P1 (ID Governance para Lifecycle Workflows) | Medio | Medio |
-| 14. Bajas de empleados | B. Ciclo de vida | Muy alta | Baja | Free | Medio a alto | Muy alto |
-| 15. Altas de empleados | B. Ciclo de vida | Muy alta | Baja | P1 | Medio a alto | Alto |
-| 16. Invitados con patrocinador | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
-| 17. Acceso entre organizaciones | C. Grupos y externos | Media | Media | Free | Bajo | Medio |
-| 18. Grupos y Teams sin owner | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
-| 19. Errores en grupos dinámicos | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
-| 20. Grupos vacíos o sin uso | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
-| 21. Dominios e invitaciones B2B | C. Grupos y externos | Media | Alta | Free | Bajo | Medio |
-| 22. Caducidad de grupos de Microsoft 365 | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 2. Certificados de firma SAML | A. Aplicaciones | Alta | Media | Free | Bajo | Alto |
+| 3. Apps y service principals sin owner | A. Aplicaciones | Alta | Alta | Free | Bajo | Alto |
+| 4. Asignación obligatoria en enterprise apps | A. Aplicaciones | Alta | Media | Free (P1 para asignar grupos) | Bajo | Alto |
+| 5. Permisos excesivos y apps sin uso | A. Aplicaciones | Alta | Media | P1 | Medio | Alto |
+| 6. De secretos a federación de identidades | A. Aplicaciones | Media | Media | Free (Workload ID Premium para restringir) | Medio | Alto |
+| 7. Calidad de datos del directorio | B. Ciclo de vida | Media | Alta | Free | Bajo | Medio |
+| 8. Cuentas no personales | B. Ciclo de vida | Alta | Media | Free | Bajo | Alto |
+| 9. Usuarios creados solo en la nube | B. Ciclo de vida | Alta | Media | Free (P1 para la actividad de inicio de sesión) | Bajo | Medio |
+| 10. Cuentas inactivas e invitados | B. Ciclo de vida | Alta | Media | P1 | Medio | Alto |
+| 11. Cambios de puesto | B. Ciclo de vida | Media | Alta | P1 | Medio | Alto |
+| 12. Ausencias largas y recontrataciones | B. Ciclo de vida | Alta | Media | P1 (ID Governance para Lifecycle Workflows) | Medio | Medio |
+| 13. Bajas de empleados | B. Ciclo de vida | Muy alta | Baja | Free | Medio a alto | Muy alto |
+| 14. Altas de empleados | B. Ciclo de vida | Muy alta | Baja | P1 | Medio a alto | Alto |
+| 15. Invitados con patrocinador | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
+| 16. Acceso entre organizaciones | C. Grupos y externos | Media | Media | Free | Bajo | Medio |
+| 17. Grupos y Teams sin owner | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 18. Errores en grupos dinámicos | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 19. Grupos vacíos o sin uso | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
+| 20. Dominios e invitaciones B2B | C. Grupos y externos | Media | Alta | Free | Bajo | Medio |
+| 21. Caducidad de grupos de Microsoft 365 | C. Grupos y externos | Alta | Media | P1 | Bajo | Medio |
+| 22. Grupos y equipos públicos | C. Grupos y externos | Alta | Media | Free | Bajo | Medio |
 | 23. Nomenclatura y clasificación | C. Grupos y externos | Media | Alta | P1 | Medio | Bajo a medio |
 | 24. Cuentas de emergencia | D. Privilegios | Muy alta | Baja | P1 | Bajo | Alto |
 | 25. Activaciones de PIM | D. Privilegios | Media | Alta | P2 | Bajo | Medio |
@@ -73,7 +73,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 
 Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. Dentro de cada categoría, las iniciativas están ordenadas de menor a mayor esfuerzo y numeradas de forma correlativa. «Free» significa que basta con la edición gratuita de Entra ID.
 
-Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 11, la 14 y la 47. Para una primera selección de diez, añadiríamos la 7, la 24, la 31, la 35, la 58 y la 59, que cubren los riesgos más graves con un esfuerzo contenido.
+Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 10, la 13 y la 47. Para una primera selección de diez, añadiríamos la 4, la 24, la 31, la 35, la 58 y la 59, que cubren los riesgos más graves con un esfuerzo contenido.
 
 ## Marco común
 
@@ -191,15 +191,15 @@ Las fechas son orientativas y dependen de la disponibilidad del equipo; la secue
 
 | Licencia o recurso | Iniciativas que lo necesitan | Comentario |
 | --- | --- | --- |
-| Entra ID Free | 1, 2, 3, 4, 5, 8, 9, 10, 14, 16, 17, 20, 21, 27, 35, 36, 37, 38, 39, 40, 43, 46, 49, 50, 52, 54 | Suficiente para el piloto y para buena parte del catálogo |
-| Entra ID P1 | 6, 7, 11, 12, 13, 15, 18, 19, 22, 23, 24, 26, 29, 31, 32, 33, 34, 42, 44, 47, 56 | Actividad de inicio de sesión, acceso condicional, grupos dinámicos y exportación de registros; probablemente ya disponible |
+| Entra ID Free | 1, 2, 3, 4, 6, 7, 8, 9, 13, 15, 16, 19, 20, 22, 27, 35, 36, 37, 38, 39, 40, 43, 46, 49, 50, 52, 54 | Suficiente para el piloto y para buena parte del catálogo |
+| Entra ID P1 | 5, 10, 11, 12, 14, 17, 18, 21, 23, 24, 26, 29, 31, 32, 33, 34, 42, 44, 47, 56 (y 4 para asignar grupos; 9 para la actividad de inicio de sesión) | Actividad de inicio de sesión, acceso condicional, grupos dinámicos y exportación de registros; probablemente ya disponible |
 | Entra ID P2 | 25, 28, 30, 41, 45, 48 (y 29 si se usa PIM; 33 con PIM para grupos) | PIM, ID Protection y revisiones de acceso |
-| Microsoft Entra ID Governance | 48, 53 (y 11, 12, 14, 15, 16 si se usan Lifecycle Workflows o revisiones avanzadas; 13 y 33 opcionales) | Paquetes de acceso, flujos de ciclo de vida y gobierno avanzado |
+| Microsoft Entra ID Governance | 48, 53 (y 10, 11, 13, 14, 15 si se usan Lifecycle Workflows o revisiones avanzadas; 12 y 33 opcionales) | Paquetes de acceso, flujos de ciclo de vida y gobierno avanzado |
 | Suscripción de Azure | Todas | Automation Account, Hybrid Runbook Worker, Log Analytics y, en su caso, Logic Apps |
-| Log Analytics o Microsoft Sentinel | 7, 8, 21, 24, 27, 37, 42, 43, 44, 45, 57, 58, 59, 60 | Alertas casi en tiempo real; coste por volumen ingerido |
+| Log Analytics o Microsoft Sentinel | 6, 20, 24, 27, 37, 42, 43, 44, 45, 57, 58, 59, 60 | Alertas casi en tiempo real; coste por volumen ingerido |
 | Security Copilot (SCU) | 34 (y 41 si se usa el agente de Microsoft) | Incluido parcialmente con Microsoft 365 E5 |
 | Copilot Studio | 52, 53 y cualquier agente conversacional (31, 33, 35, 36, 58) | Plataforma de agentes en Teams |
-| Otros | 36 (Verified ID), 58 y 59 (Defender for Identity, opcional), 23 (Purview), 8 y 44 (Workload ID Premium), 38 (Intune) | Según el licenciamiento existente |
+| Otros | 36 (Verified ID), 58 y 59 (Defender for Identity, opcional), 23 (Purview), 6 y 44 (Workload ID Premium), 38 (Intune) | Según el licenciamiento existente |
 
 ### Riesgos transversales
 

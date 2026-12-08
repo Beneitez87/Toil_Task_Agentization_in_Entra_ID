@@ -98,7 +98,7 @@ Un proceso mensual detecta equipos y cuentas de usuario de AD sin actividad en 9
 
 ### H2.1 Qué hace y para qué sirve
 
-Cada mes se identifican en AD los equipos que no se autentican desde hace 90 días y las cuentas de usuario que no inician sesión desde hace el mismo tiempo, se deshabilitan y se mueven a una OU de cuarentena, y tras otro plazo se eliminan. Se coordina con la iniciativa 11 para los usuarios y con la 33 para los dispositivos híbridos. Sirve para reducir la superficie de ataque del dominio, mantener un inventario fiable y evitar que equipos olvidados sin parches sigan unidos al dominio.
+Cada mes se identifican en AD los equipos que no se autentican desde hace 90 días y las cuentas de usuario que no inician sesión desde hace el mismo tiempo, se deshabilitan y se mueven a una OU de cuarentena, y tras otro plazo se eliminan. Se coordina con la iniciativa 10 para los usuarios y con la 40 para los dispositivos híbridos. Sirve para reducir la superficie de ataque del dominio, mantener un inventario fiable y evitar que equipos olvidados sin parches sigan unidos al dominio.
 
 ### H2.2 Cómo se podría agentizar
 
@@ -149,7 +149,7 @@ AD acumula equipos retirados, servidores apagados hace años y cuentas de usuari
 
 1. Cada mes, listar equipos y usuarios cuya última autenticación replicada supera 90 días.
 2. Excluir cuentas de servicio, cuentas de emergencia y objetos marcados como excepción.
-3. Contrastar los equipos con la CMDB y con Intune; los usuarios, con RR. HH. y con la iniciativa 11.
+3. Contrastar los equipos con la CMDB y con Intune; los usuarios, con RR. HH. y con la iniciativa 10.
 4. Deshabilitar y mover a una OU de cuarentena con la fecha anotada en la descripción.
 5. Tras 60 días en cuarentena sin reclamaciones, eliminar el objeto (con la papelera de reciclaje de AD activada).
 6. Informar a los responsables de cada OU de lo deshabilitado y lo eliminado.

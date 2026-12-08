@@ -68,7 +68,7 @@ Con la asignación de licencias por grupo, un conflicto de planes o la falta de 
 
 1. Cada día, el runbook lista los grupos y usuarios con errores de asignación de licencias y su causa (sin licencias disponibles, conflicto de planes, falta de ubicación de uso).
 2. Compara las licencias compradas con las consumidas y avisa cuando un producto baja de un umbral (por ejemplo, menos del 5 % libre).
-3. Cada semana cruza las licencias asignadas con los informes de uso de Microsoft 365 y con la inactividad de la iniciativa 11.
+3. Cada semana cruza las licencias asignadas con los informes de uso de Microsoft 365 y con la inactividad de la iniciativa 10.
 4. Envía a quien gestiona las compras un resumen con el ahorro potencial en euros.
 5. Corrige automáticamente los errores triviales, como la falta de ubicación de uso, con un valor por defecto acordado.
 
@@ -418,7 +418,7 @@ Cada auditoría (ENS, ISO 27001, NIS2, auditoría financiera de sistemas) pide e
 
 1. Acordar con cumplimiento el catálogo de evidencias y su relación con cada control normativo.
 2. Cada mes, el runbook genera los indicadores: cobertura de MFA y de métodos resistentes a phishing, cuentas privilegiadas y su estado, bajas procesadas y tiempo de cierre, revisiones de acceso completadas, cuentas inactivas, invitados y patrocinadores, cambios en políticas.
-3. Reutiliza los datos que ya producen otras iniciativas (11, 14, 16, 28, 31, 48, 50).
+3. Reutiliza los datos que ya producen otras iniciativas (10, 13, 15, 28, 31, 48, 50).
 4. Guarda las evidencias con fecha en una biblioteca documental de solo lectura.
 5. Publica un panel con la evolución de los indicadores y alerta de los que empeoran.
 

@@ -420,7 +420,7 @@ El consent phishing no roba contraseñas: engaña al usuario para que pulse «Ac
 
 ### F5.6 Solución propuesta
 
-1. Restringir el consentimiento de usuario a editores verificados y permisos de bajo riesgo, con el flujo de solicitud de la iniciativa 2 para el resto.
+1. Restringir el consentimiento de usuario a editores verificados y permisos de bajo riesgo, con el flujo nativo de solicitud de consentimiento de administrador para el resto.
 2. Detectar en la auditoría cada consentimiento concedido y cada nuevo service principal de terceros.
 3. Evaluar cada uno: aplicación nueva en el tenant, editor no verificado, permisos sensibles, varios usuarios en poco tiempo, nombre que imita a una aplicación conocida.
 4. Alertar a seguridad en los casos sospechosos con el contexto completo.
@@ -449,7 +449,7 @@ La detección y la puntuación son automatización (nivel 2). El agente aporta e
 
 - Defensa contra un ataque que esquiva el MFA.
 - Contención en minutos en lugar de días.
-- Complemento natural de las iniciativas 6 y 2.
+- Complemento natural de la iniciativa 5.
 
 ## F6. Iniciativa: Comportamiento anómalo de identidades de carga de trabajo (n.º 44 del catálogo)
 
@@ -479,7 +479,7 @@ El agente investiga cada alerta: comprueba si coincide con un despliegue recient
 
 1. Alerta cada hora: inicio de sesión correcto desde una IP o país fuera de la línea base.
 2. Alerta: acceso a un recurso nuevo (por ejemplo, Graph cuando antes solo usaba Key Vault).
-3. Alerta: uso de una credencial añadida recientemente (cruzar con la iniciativa A7).
+3. Alerta: uso de una credencial añadida recientemente (cruzar con los registros de auditoría «Update application – Certificates and secrets management»).
 4. Con Workload ID Premium: `Get-MgRiskyServicePrincipal -Filter "riskState eq 'atRisk'"` y sus detecciones.
 
 **Fase 4. Contención con aprobación**
@@ -491,7 +491,7 @@ El agente investiga cada alerta: comprueba si coincide con un despliegue recient
 **Fase 5. Prevención**
 
 1. Con Workload ID Premium, directiva de acceso condicional para identidades de carga de trabajo que bloquea los service principals de un solo tenant fuera de sus ubicaciones conocidas.
-2. Migrar secretos a federación (iniciativa A8).
+2. Migrar secretos a federación (iniciativa A6).
 
 **Fase 6. Capa de agente**
 
