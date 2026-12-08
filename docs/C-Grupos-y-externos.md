@@ -2,7 +2,7 @@
 
 Los grupos son el mecanismo con el que se conceden casi todos los accesos, y los invitados son la puerta por la que entran personas de fuera. Ambos crecen sin control si nadie los cuida. Estas ocho iniciativas mantienen ordenados los grupos y acotada la colaboración externa.
 
-## C1. Iniciativa: Invitados con patrocinador (n.º 17 del catálogo)
+## C1. Iniciativa: Invitados con patrocinador (n.º 16 del catálogo)
 
 Cada invitado B2B tiene un patrocinador interno que responde de él: el proceso lo asigna, lo sustituye cuando se va, le pide confirmación periódica y limpia las invitaciones que nunca se aceptaron.
 
@@ -68,10 +68,10 @@ Los invitados se crean con facilidad, por cualquier usuario autorizado y desde T
 ### C1.6 Solución propuesta
 
 1. Cada día, el runbook lista los invitados sin patrocinador y asigna como tal a quien envió la invitación, según el registro de auditoría.
-2. Cuando un patrocinador deja la empresa (enlace con la iniciativa 6), pide a su manager que designe un sustituto.
+2. Cuando un patrocinador deja la empresa (enlace con la iniciativa 14), pide a su manager que designe un sustituto.
 3. Elimina las invitaciones no aceptadas pasados 30 días, avisando antes al patrocinador.
 4. Cada trimestre, envía a cada patrocinador la lista de sus invitados con su último acceso para que confirme o retire.
-5. Deshabilita los invitados no confirmados y los elimina tras un plazo, de forma coordinada con la iniciativa 2.
+5. Deshabilita los invitados no confirmados y los elimina tras un plazo, de forma coordinada con la iniciativa 11.
 
 Con Microsoft Entra ID Governance o P2, las revisiones de acceso de invitados pueden sustituir el paso 4.
 
@@ -100,7 +100,7 @@ Asignar patrocinadores, limpiar invitaciones y pedir confirmaciones es automatiz
 - Menos cuentas de invitado abandonadas o a medio crear.
 - Respuesta inmediata a la pregunta del auditor sobre acceso de terceros.
 
-## C2. Iniciativa: Acceso entre organizaciones (n.º 18 del catálogo)
+## C2. Iniciativa: Acceso entre organizaciones (n.º 17 del catálogo)
 
 Se guarda una copia versionada de la configuración de acceso entre tenants, se alerta ante cualquier cambio y cada mes se compara esa configuración con la colaboración real que muestran los inicios de sesión.
 
@@ -191,7 +191,7 @@ La copia y la alerta de cambios son automatización (nivel 2). El agente aporta 
 - Configuración alineada con la colaboración que realmente existe.
 - Visibilidad sobre a qué tenants externos acceden los usuarios propios, un riesgo de fuga de información poco vigilado.
 
-## C3. Iniciativa: Grupos de Microsoft 365 y Teams sin owner (n.º 19 del catálogo)
+## C3. Iniciativa: Grupos de Microsoft 365 y Teams sin owner (n.º 18 del catálogo)
 
 Cada semana se detectan los grupos de Microsoft 365 y equipos de Teams sin owner o con owners que ya no están, se propone un nuevo owner entre sus miembros activos y se aplica una política de caducidad para los espacios abandonados.
 
@@ -275,7 +275,7 @@ Detectar, proponer y aplicar la caducidad es automatización (niveles 2 y 4; la 
 
 - **Eliminar un equipo con información necesaria**. Mitigación: avisos previos, eliminación recuperable y retención de Purview si aplica.
 - **`Group.ReadWrite.All` es un permiso potente**. Mitigación: identidad separada y lógica limitada a añadir owners aceptados.
-- **Informes de uso con nombres ocultos**. Mitigación: decisión documentada con el DPO, como en la iniciativa 8.
+- **Informes de uso con nombres ocultos**. Mitigación: decisión documentada con el DPO, como en la iniciativa 47.
 
 ### C3.10 Valor
 
@@ -283,7 +283,7 @@ Detectar, proponer y aplicar la caducidad es automatización (niveles 2 y 4; la 
 - Menos información olvidada en equipos abandonados.
 - Menos carga para el equipo de colaboración, que hoy gestiona estos casos a mano.
 
-## C4. Iniciativa: Errores en grupos dinámicos (n.º 20 del catálogo)
+## C4. Iniciativa: Errores en grupos dinámicos (n.º 19 del catálogo)
 
 Una comprobación diaria vigila que las reglas de los grupos dinámicos se procesan sin error y alerta cuando un grupo gana o pierde muchos miembros de golpe, con un diagnóstico de la causa.
 
@@ -374,110 +374,19 @@ La vigilancia de estados y variaciones es automatización (nivel 2). El agente a
 - Confianza para ampliar el uso de grupos dinámicos, que reducen mucho el trabajo manual.
 - Detección temprana de reglas demasiado amplias.
 
-## C5. Iniciativa: Nomenclatura y clasificación de grupos (n.º 21 del catálogo)
-
-Se define una convención de nombres y una clasificación por sensibilidad para los grupos, y una revisión semanal detecta los que no cumplen, propone el nombre y la etiqueta correctos y detecta duplicados.
-
-### C5.1 Qué hace y para qué sirve
-
-Se define una convención de nombres para grupos de seguridad y de Microsoft 365 (prefijo por tipo, área y finalidad) y una clasificación por sensibilidad. Cada semana se detectan los grupos nuevos que no cumplen, se avisa a su creador con el nombre propuesto y se pide clasificar los que no tienen etiqueta. Sirve para que cualquiera sepa qué concede un grupo con solo leer su nombre, para evitar duplicados y para que las políticas de protección de información se apliquen según la sensibilidad de cada espacio.
-
-### C5.2 Cómo se podría agentizar
-
-El agente propone el nombre y la clasificación correctos leyendo la descripción del grupo, sus miembros y, en el caso de Teams, los nombres de canales y archivos. Detecta grupos duplicados o casi idénticos («Proyecto Alfa» y «PRJ-Alfa-Equipo» con los mismos miembros) y sugiere fusionarlos. También puede atender al usuario que va a crear un grupo y guiarle para que lo haga bien desde el principio.
-
-### C5.3 Pasos para hacerlo realidad
-
-**Fase 1. Diseño**
-
-1. Acordar la convención de nombres: prefijo por tipo (por ejemplo, `GRP-` seguridad, `M365-` colaboración, `DL-` distribución), código de departamento y sufijo de entorno.
-2. Acordar la lista de palabras bloqueadas (por ejemplo, CEO, Admin, Payroll) y el esquema de clasificación (Público, Interno, Confidencial).
-3. Diseñar en Purview las etiquetas de confidencialidad con ajustes de grupo: privacidad, acceso de invitados y acceso desde dispositivos no gestionados.
-
-**Fase 2. Configuración nativa**
-
-1. Directiva de nombres de Microsoft 365: en Entra, Groups, Naming policy, definir prefijo y sufijo con atributos (por ejemplo, `[Department]`) y cargar las palabras bloqueadas; o con `New-MgBetaDirectorySetting` a partir de la plantilla `Group.Unified` (`PrefixSuffixNamingRequirement`, `CustomBlockedWordsList`).
-2. Habilitar las etiquetas para grupos: en la configuración `Group.Unified`, poner `EnableMIPLabels` en `True` y ejecutar `Execute-AzureAdLabelSync` en Security & Compliance PowerShell.
-3. Publicar las etiquetas en Purview y, si se quiere, hacerlas obligatorias al crear grupos.
-4. Restringir la creación de grupos a un grupo autorizado (`EnableGroupCreation` en `False` y `GroupCreationAllowedGroupId`) si la organización lo decide.
-
-**Fase 3. Runbook de cumplimiento para grupos existentes**
-
-1. Completar la plataforma base y conceder a la identidad administrada `Group.Read.All`.
-2. Crear el runbook `Test-NomenclaturaGrupos`: `Get-MgGroup -All -Property id,displayName,mailNickname,groupTypes,securityEnabled,assignedLabels,createdDateTime`.
-3. Comprobar cada nombre con la expresión regular de la convención según el tipo de grupo.
-4. Comprobar si los grupos de Microsoft 365 tienen etiqueta (`assignedLabels`).
-5. Proponer un nombre nuevo para cada incumplimiento.
-6. Enviar a cada owner su lista con nombre actual, nombre propuesto y etiqueta propuesta.
-7. Tras su confirmación, renombrar con `Update-MgGroup -DisplayName` (requiere `Group.ReadWrite.All` en una identidad aparte) y asignar la etiqueta.
-
-**Fase 4. Pruebas y producción**
-
-1. Crear un grupo con un nombre incorrecto y comprobar que la directiva añade prefijo y sufijo.
-2. Programar el runbook cada semana.
-3. Medir el porcentaje de grupos con nombre y etiqueta correctos.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Pasar a Azure OpenAI el nombre, la descripción, los miembros y el contenido aparente del grupo para que proponga un nombre conforme y una etiqueta coherente.
-
-### C5.4 Qué se necesita
-
-- Rol Groups Administrator o Directory.ReadWrite.All para la configuración de directorio.
-- Graph: Group.Read.All; Group.ReadWrite.All para renombrar.
-- Microsoft Purview con etiquetas de confidencialidad.
-- Licencia: P1 (directiva de nombres) y licencia de Purview para etiquetas (M365 E3/E5 o equivalente).
-
-### C5.5 Problema
-
-Con el tiempo, el directorio se llena de grupos llamados «Prueba», «Equipo nuevo» o «Proyecto 2», imposibles de distinguir. Para saber qué concede un grupo hay que abrirlo y mirar dónde se usa. Se crean duplicados porque nadie encuentra el existente, y los espacios con información sensible no se distinguen de los demás, por lo que no reciben protección adicional.
-
-### C5.6 Solución propuesta
-
-1. Acordar una convención: prefijo por tipo (seguridad, licencias, aplicación, colaboración), área y finalidad, por ejemplo `SEC-FIN-App-Nominas`.
-2. Aplicar la política de nomenclatura de grupos de Microsoft 365 para los grupos nuevos de colaboración.
-3. Definir etiquetas de sensibilidad para grupos y equipos (público, interno, confidencial) en Microsoft Purview.
-4. Cada semana, detectar grupos que no cumplen la convención o no tienen etiqueta y enviar al owner la propuesta de nombre y clasificación.
-5. Detectar grupos con miembros casi idénticos y proponer su fusión.
-
-### C5.7 Automatización frente a agentización
-
-Comprobar la convención es automatización (nivel 1 y 2). Proponer un buen nombre y la sensibilidad adecuada exige entender para qué sirve cada grupo, y ahí el agente aporta en el nivel 3: lee la descripción, los miembros y, en los equipos, el nombre de canales y archivos, y propone nombre, etiqueta y posibles fusiones. Los cambios los aprueba el owner.
-
-### C5.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `Group.Read.All` y `GroupMember.Read.All` (aplicación) | Nombres, descripciones, etiquetas y miembros | Revisión |
-| `Sites.Read.All` (aplicación), opcional | Nombres de archivos y carpetas de los equipos | Que el agente proponga la sensibilidad |
-| Licencia de Entra ID | P1 para la política de nomenclatura y las etiquetas en grupos | Requisito de las funciones |
-| Microsoft Purview | Etiquetas de sensibilidad incluidas en la licencia de Microsoft 365 correspondiente | Clasificación |
-
-### C5.9 Riesgos
-
-- **Renombrar un grupo que usan scripts o aplicaciones** por su nombre. Mitigación: renombrar solo con confirmación del owner y comprobar dependencias.
-- **Dar al agente acceso al contenido de archivos** es delicado. Mitigación: usar solo nombres y metadatos, nunca el contenido.
-- **Convención demasiado rígida** que nadie respeta. Mitigación: pocas reglas, claras y aplicadas desde la creación.
-
-### C5.10 Valor
-
-- Un directorio comprensible, en el que el nombre de un grupo dice qué concede.
-- Menos duplicados y menos grupos de prueba olvidados.
-- Protección de la información alineada con la sensibilidad real de cada espacio.
-
-## C6. Iniciativa: Grupos de seguridad vacíos o sin uso (n.º 46 del catálogo)
+## C5. Iniciativa: Grupos de seguridad vacíos o sin uso (n.º 20 del catálogo)
 
 Localiza los grupos de seguridad vacíos, sin owner o que no conceden ningún acceso, en Entra y en AD, y gestiona su retirada con el responsable.
 
-### C6.1 Qué hace y para qué sirve
+### C5.1 Qué hace y para qué sirve
 
 Los grupos se crean para un proyecto, una aplicación o una migración y se quedan para siempre. Con los años hay miles, muchos vacíos o sin ningún uso, y nadie se atreve a borrarlos porque no sabe qué podría romper. Esta iniciativa comprueba para cada grupo si tiene miembros y si se usa en algún sitio: asignaciones de aplicaciones, directivas de acceso condicional, licencias por grupo, roles, paquetes de acceso o permisos de Azure. Con eso propone a su owner la retirada de los que no sirven. Sirve para que el directorio sea comprensible y para que las revisiones de acceso se centren en lo que importa.
 
-### C6.2 Cómo se podría agentizar
+### C5.2 Cómo se podría agentizar
 
 El agente investiga los casos dudosos: un grupo sin uso aparente puede estar referenciado en una aplicación externa o en permisos de SharePoint. Pregunta al owner o al creador, resume las respuestas y propone la retirada. El borrado de grupos de seguridad no tiene papelera en Entra, así que siempre lo aprueba una persona.
 
-### C6.3 Pasos para hacerlo realidad
+### C5.3 Pasos para hacerlo realidad
 
 **Fase 1. Preparar la plataforma**
 
@@ -518,7 +427,7 @@ El agente investiga los casos dudosos: un grupo sin uso aparente puede estar ref
 1. El agente investiga los grupos dudosos y resume la evidencia de uso.
 2. Propone la lista mensual de retirada; la aprobación es humana.
 
-### C6.4 Qué se necesita
+### C5.4 Qué se necesita
 
 - Automation Account (PowerShell 7.4) con identidad administrada de sistema.
 - Graph: Group.Read.All, Application.Read.All, Policy.Read.All, RoleManagement.Read.Directory, EntitlementManagement.Read.All; Group.ReadWrite.All solo para retirar.
@@ -526,22 +435,22 @@ El agente investiga los casos dudosos: un grupo sin uso aparente puede estar ref
 - Hybrid Runbook Worker para los grupos de AD.
 - Licencia: Free.
 
-### C6.5 Problema
+### C5.5 Problema
 
 Miles de grupos sin uso hacen el directorio incomprensible, alargan las revisiones de acceso y esconden los grupos que sí importan. Nadie los borra porque no se sabe qué depende de ellos.
 
-### C6.6 Solución propuesta
+### C5.6 Solución propuesta
 
 1. Inventariar grupos de Entra y de AD con miembros y owners.
 2. Comprobar el uso de cada grupo en todas las fuentes conocidas.
 3. Proponer la retirada al owner con un periodo de cuarentena.
 4. Retirar con aprobación y exportar antes su contenido.
 
-### C6.7 Automatización frente a agentización
+### C5.7 Automatización frente a agentización
 
 La comprobación de uso es automatización (nivel 1 y 2). La investigación de casos dudosos es agentizable. El borrado es siempre una decisión humana.
 
-### C6.8 Permisos y licencias
+### C5.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -550,31 +459,31 @@ La comprobación de uso es automatización (nivel 1 y 2). La investigación de c
 | Graph Group.ReadWrite.All | Identidad separada y con aprobación | Retirar |
 | Licencias | Free | Gestión de grupos |
 
-### C6.9 Riesgos
+### C5.9 Riesgos
 
 - **Borrar un grupo usado fuera de Entra**: por ejemplo en una aplicación que lee pertenencias. Mitigación: cuarentena previa y exportación.
 - **Sin papelera para grupos de seguridad de Entra**. Mitigación: exportar miembros y propiedades antes de borrar.
 - **Grupos sincronizados**. Mitigación: retirarlos siempre en AD.
 
-### C6.10 Valor
+### C5.10 Valor
 
 - Directorio más pequeño y comprensible.
 - Revisiones de acceso más cortas.
 - Menos accesos olvidados detrás de grupos olvidados.
 
-## C7. Iniciativa: Dominios permitidos e invitaciones de invitados (n.º 47 del catálogo)
+## C6. Iniciativa: Dominios permitidos e invitaciones de invitados (n.º 21 del catálogo)
 
 Analiza a qué dominios se invita a invitados, mantiene la lista de dominios permitidos o bloqueados y detecta invitaciones de riesgo, como cuentas personales o dominios recién creados.
 
-### C7.1 Qué hace y para qué sirve
+### C6.1 Qué hace y para qué sirve
 
 Por defecto, cualquier usuario puede invitar a cualquier persona de cualquier dominio. Eso facilita la colaboración, pero también que se invite a cuentas personales o a dominios de competidores. Las restricciones de colaboración de Entra permiten una lista de dominios permitidos o bloqueados, pero mantenerla a mano es inviable. Esta iniciativa analiza las invitaciones de los últimos meses, propone qué dominios permitir y cuáles bloquear, revisa quién puede invitar y vigila las invitaciones nuevas a dominios inusuales. Sirve para colaborar con quien se debe y cerrar la puerta a quien no.
 
-### C7.2 Cómo se podría agentizar
+### C6.2 Cómo se podría agentizar
 
 El agente clasifica los dominios a los que se invita (cliente, proveedor, cuenta personal, dominio desconocido) usando el contexto: quién invita, a qué grupo y con qué frecuencia. Para cada invitación de riesgo pregunta al que invitó por el motivo. Los cambios en la lista de dominios los aprueba una persona.
 
-### C7.3 Pasos para hacerlo realidad
+### C6.3 Pasos para hacerlo realidad
 
 **Fase 1. Datos y permisos**
 
@@ -609,29 +518,29 @@ El agente clasifica los dominios a los que se invita (cliente, proveedor, cuenta
 1. El agente clasifica los dominios nuevos y explica su propuesta.
 2. Cada cambio en la lista de dominios lo aprueba una persona.
 
-### C7.4 Qué se necesita
+### C6.4 Qué se necesita
 
 - Log Analytics con AuditLogs (exige P1 para exportar).
 - Graph: User.Read.All, AuditLog.Read.All, Policy.Read.All; Policy.ReadWrite.Authorization para cambiar quién puede invitar.
 - Lista de clientes y proveedores (CRM o Compras).
 - Licencia: Free (P1 para exportar registros).
 
-### C7.5 Problema
+### C6.5 Problema
 
 Sin control de dominios, el tenant acumula invitados de cuentas personales y de empresas con las que ya no se colabora. Cuando alguien pregunta con quién compartimos información, nadie puede responder rápido.
 
-### C7.6 Solución propuesta
+### C6.6 Solución propuesta
 
 1. Analizar las invitaciones por dominio.
 2. Clasificar los dominios y proponer la lista de permitidos o bloqueados.
 3. Limitar quién puede invitar.
 4. Vigilar las invitaciones nuevas y pedir el motivo de las inusuales.
 
-### C7.7 Automatización frente a agentización
+### C6.7 Automatización frente a agentización
 
 El análisis y la vigilancia son automatización (nivel 1 y 2). La clasificación de dominios es agentizable. Los cambios de configuración son humanos.
 
-### C7.8 Permisos y licencias
+### C6.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -639,31 +548,31 @@ El análisis y la vigilancia son automatización (nivel 1 y 2). La clasificació
 | Graph Policy.ReadWrite.Authorization | Con aprobación | Quién puede invitar |
 | Licencias | Free; P1 para exportar registros | Historia de invitaciones |
 
-### C7.9 Riesgos
+### C6.9 Riesgos
 
 - **Bloquear un dominio de un socio**. Mitigación: lista propuesta y validada con negocio.
 - **Lista de permitidos demasiado restrictiva**: frena la colaboración. Mitigación: empezar con lista de bloqueados.
 - **Datos de WHOIS incompletos**. Mitigación: solo como señal, no como decisión.
 
-### C7.10 Valor
+### C6.10 Valor
 
 - Colaboración externa con socios conocidos.
 - Menos invitados de cuentas personales.
 - Respuesta inmediata a con quién se comparte.
 
-## C8. Iniciativa: Caducidad de grupos de Microsoft 365 (n.º 48 del catálogo)
+## C7. Iniciativa: Caducidad de grupos de Microsoft 365 (n.º 22 del catálogo)
 
 Configura y vigila la directiva de caducidad de los grupos de Microsoft 365 y Teams para que los grupos abandonados se eliminen solos y los activos se renueven sin molestar.
 
-### C8.1 Qué hace y para qué sirve
+### C7.1 Qué hace y para qué sirve
 
 Teams y los grupos de Microsoft 365 se crean con facilidad y casi nunca se cierran. Entra tiene una directiva de caducidad: si un grupo no tiene actividad, se pide al owner que lo renueve y, si no lo hace, se elimina (con 30 días para recuperarlo). Los grupos con actividad se renuevan solos. Esta iniciativa configura esa directiva, vigila los grupos que van a caducar sin owner que pueda renovarlos, avisa a los responsables y permite recuperar los que se borraron por error. Sirve para que el número de grupos no crezca sin límite y para conservar solo los que se usan.
 
-### C8.2 Cómo se podría agentizar
+### C7.2 Cómo se podría agentizar
 
 El agente avisa a los owners con información útil: qué contiene el grupo, cuándo fue la última actividad y quién lo usa, para que decidan con criterio. También atiende peticiones de recuperación de grupos eliminados. Ampliar la directiva a todos los grupos lo decide una persona.
 
-### C8.3 Pasos para hacerlo realidad
+### C7.3 Pasos para hacerlo realidad
 
 **Fase 1. Diseño**
 
@@ -693,29 +602,29 @@ El agente avisa a los owners con información útil: qué contiene el grupo, cu�
 1. El agente prepara el resumen de actividad y lo explica al owner.
 2. Atiende peticiones de recuperación y comprueba que el solicitante era miembro.
 
-### C8.4 Qué se necesita
+### C7.4 Qué se necesita
 
 - Graph: Directory.ReadWrite.All para configurar la directiva (una vez); Group.Read.All y Reports.Read.All para vigilar; Group.ReadWrite.All para restaurar.
 - Buzón alternativo para grupos sin owner.
 - Automation Account (PowerShell 7.4) con identidad administrada de sistema.
 - Licencia: P1 para todos los miembros de los grupos afectados.
 
-### C8.5 Problema
+### C7.5 Problema
 
 Teams y grupos abandonados se acumulan con información sensible, miembros que ya no deberían estar y sitios de SharePoint que nadie gestiona. Cerrarlos a mano exige revisar uno a uno.
 
-### C8.6 Solución propuesta
+### C7.6 Solución propuesta
 
 1. Configurar la caducidad por actividad, primero en piloto.
 2. Vigilar los grupos que caducan sin owner.
 3. Avisar con información útil para decidir.
 4. Recuperar los eliminados por error.
 
-### C8.7 Automatización frente a agentización
+### C7.7 Automatización frente a agentización
 
 La caducidad es una función nativa: la iniciativa solo la configura y vigila (nivel 2). El agente aporta contexto a los owners y atiende recuperaciones.
 
-### C8.8 Permisos y licencias
+### C7.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -724,17 +633,108 @@ La caducidad es una función nativa: la iniciativa solo la configura y vigila (n
 | Graph Group.ReadWrite.All | Con aprobación | Restaurar |
 | Licencias | P1 | Caducidad de grupos |
 
-### C8.9 Riesgos
+### C7.9 Riesgos
 
 - **Eliminar un grupo activo**. Mitigación: la renovación por actividad y 30 días de recuperación.
 - **Grupos sin owner**. Mitigación: dirección alternativa e iniciativa C3.
 - **Actividad no detectada**: por ejemplo grupos usados solo para correo. Mitigación: piloto y excepciones.
 
-### C8.10 Valor
+### C7.10 Valor
 
 - Número de grupos bajo control.
 - Menos información en espacios abandonados.
 - Owners que deciden con datos.
+
+## C8. Iniciativa: Nomenclatura y clasificación de grupos (n.º 23 del catálogo)
+
+Se define una convención de nombres y una clasificación por sensibilidad para los grupos, y una revisión semanal detecta los que no cumplen, propone el nombre y la etiqueta correctos y detecta duplicados.
+
+### C8.1 Qué hace y para qué sirve
+
+Se define una convención de nombres para grupos de seguridad y de Microsoft 365 (prefijo por tipo, área y finalidad) y una clasificación por sensibilidad. Cada semana se detectan los grupos nuevos que no cumplen, se avisa a su creador con el nombre propuesto y se pide clasificar los que no tienen etiqueta. Sirve para que cualquiera sepa qué concede un grupo con solo leer su nombre, para evitar duplicados y para que las políticas de protección de información se apliquen según la sensibilidad de cada espacio.
+
+### C8.2 Cómo se podría agentizar
+
+El agente propone el nombre y la clasificación correctos leyendo la descripción del grupo, sus miembros y, en el caso de Teams, los nombres de canales y archivos. Detecta grupos duplicados o casi idénticos («Proyecto Alfa» y «PRJ-Alfa-Equipo» con los mismos miembros) y sugiere fusionarlos. También puede atender al usuario que va a crear un grupo y guiarle para que lo haga bien desde el principio.
+
+### C8.3 Pasos para hacerlo realidad
+
+**Fase 1. Diseño**
+
+1. Acordar la convención de nombres: prefijo por tipo (por ejemplo, `GRP-` seguridad, `M365-` colaboración, `DL-` distribución), código de departamento y sufijo de entorno.
+2. Acordar la lista de palabras bloqueadas (por ejemplo, CEO, Admin, Payroll) y el esquema de clasificación (Público, Interno, Confidencial).
+3. Diseñar en Purview las etiquetas de confidencialidad con ajustes de grupo: privacidad, acceso de invitados y acceso desde dispositivos no gestionados.
+
+**Fase 2. Configuración nativa**
+
+1. Directiva de nombres de Microsoft 365: en Entra, Groups, Naming policy, definir prefijo y sufijo con atributos (por ejemplo, `[Department]`) y cargar las palabras bloqueadas; o con `New-MgBetaDirectorySetting` a partir de la plantilla `Group.Unified` (`PrefixSuffixNamingRequirement`, `CustomBlockedWordsList`).
+2. Habilitar las etiquetas para grupos: en la configuración `Group.Unified`, poner `EnableMIPLabels` en `True` y ejecutar `Execute-AzureAdLabelSync` en Security & Compliance PowerShell.
+3. Publicar las etiquetas en Purview y, si se quiere, hacerlas obligatorias al crear grupos.
+4. Restringir la creación de grupos a un grupo autorizado (`EnableGroupCreation` en `False` y `GroupCreationAllowedGroupId`) si la organización lo decide.
+
+**Fase 3. Runbook de cumplimiento para grupos existentes**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Group.Read.All`.
+2. Crear el runbook `Test-NomenclaturaGrupos`: `Get-MgGroup -All -Property id,displayName,mailNickname,groupTypes,securityEnabled,assignedLabels,createdDateTime`.
+3. Comprobar cada nombre con la expresión regular de la convención según el tipo de grupo.
+4. Comprobar si los grupos de Microsoft 365 tienen etiqueta (`assignedLabels`).
+5. Proponer un nombre nuevo para cada incumplimiento.
+6. Enviar a cada owner su lista con nombre actual, nombre propuesto y etiqueta propuesta.
+7. Tras su confirmación, renombrar con `Update-MgGroup -DisplayName` (requiere `Group.ReadWrite.All` en una identidad aparte) y asignar la etiqueta.
+
+**Fase 4. Pruebas y producción**
+
+1. Crear un grupo con un nombre incorrecto y comprobar que la directiva añade prefijo y sufijo.
+2. Programar el runbook cada semana.
+3. Medir el porcentaje de grupos con nombre y etiqueta correctos.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI el nombre, la descripción, los miembros y el contenido aparente del grupo para que proponga un nombre conforme y una etiqueta coherente.
+
+### C8.4 Qué se necesita
+
+- Rol Groups Administrator o Directory.ReadWrite.All para la configuración de directorio.
+- Graph: Group.Read.All; Group.ReadWrite.All para renombrar.
+- Microsoft Purview con etiquetas de confidencialidad.
+- Licencia: P1 (directiva de nombres) y licencia de Purview para etiquetas (M365 E3/E5 o equivalente).
+
+### C8.5 Problema
+
+Con el tiempo, el directorio se llena de grupos llamados «Prueba», «Equipo nuevo» o «Proyecto 2», imposibles de distinguir. Para saber qué concede un grupo hay que abrirlo y mirar dónde se usa. Se crean duplicados porque nadie encuentra el existente, y los espacios con información sensible no se distinguen de los demás, por lo que no reciben protección adicional.
+
+### C8.6 Solución propuesta
+
+1. Acordar una convención: prefijo por tipo (seguridad, licencias, aplicación, colaboración), área y finalidad, por ejemplo `SEC-FIN-App-Nominas`.
+2. Aplicar la política de nomenclatura de grupos de Microsoft 365 para los grupos nuevos de colaboración.
+3. Definir etiquetas de sensibilidad para grupos y equipos (público, interno, confidencial) en Microsoft Purview.
+4. Cada semana, detectar grupos que no cumplen la convención o no tienen etiqueta y enviar al owner la propuesta de nombre y clasificación.
+5. Detectar grupos con miembros casi idénticos y proponer su fusión.
+
+### C8.7 Automatización frente a agentización
+
+Comprobar la convención es automatización (nivel 1 y 2). Proponer un buen nombre y la sensibilidad adecuada exige entender para qué sirve cada grupo, y ahí el agente aporta en el nivel 3: lee la descripción, los miembros y, en los equipos, el nombre de canales y archivos, y propone nombre, etiqueta y posibles fusiones. Los cambios los aprueba el owner.
+
+### C8.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `Group.Read.All` y `GroupMember.Read.All` (aplicación) | Nombres, descripciones, etiquetas y miembros | Revisión |
+| `Sites.Read.All` (aplicación), opcional | Nombres de archivos y carpetas de los equipos | Que el agente proponga la sensibilidad |
+| Licencia de Entra ID | P1 para la política de nomenclatura y las etiquetas en grupos | Requisito de las funciones |
+| Microsoft Purview | Etiquetas de sensibilidad incluidas en la licencia de Microsoft 365 correspondiente | Clasificación |
+
+### C8.9 Riesgos
+
+- **Renombrar un grupo que usan scripts o aplicaciones** por su nombre. Mitigación: renombrar solo con confirmación del owner y comprobar dependencias.
+- **Dar al agente acceso al contenido de archivos** es delicado. Mitigación: usar solo nombres y metadatos, nunca el contenido.
+- **Convención demasiado rígida** que nadie respeta. Mitigación: pocas reglas, claras y aplicadas desde la creación.
+
+### C8.10 Valor
+
+- Un directorio comprensible, en el que el nombre de un grupo dice qué concede.
+- Menos duplicados y menos grupos de prueba olvidados.
+- Protección de la información alineada con la sensibilidad real de cada espacio.
 
 
 ---

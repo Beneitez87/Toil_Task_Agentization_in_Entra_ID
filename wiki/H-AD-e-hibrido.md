@@ -2,7 +2,7 @@
 
 En un entorno híbrido, AD sigue siendo la fuente de autoridad de los usuarios y el lugar donde empieza buena parte del toil y de los riesgos. Estas siete iniciativas cuidan la sincronización y la higiene de AD. Se ejecutan con Hybrid Runbook Worker en un servidor unido al dominio, con el módulo ActiveDirectory de PowerShell y cuentas con permisos delegados mínimos.
 
-## H1. Iniciativa: Salud de la sincronización (n.º 7 del catálogo)
+## H1. Iniciativa: Salud de la sincronización (n.º 54 del catálogo)
 
 Una comprobación cada hora vigila que Entra Connect siga sincronizando y que no haya objetos con errores, y avisa con un diagnóstico de la causa probable y del objeto de AD que hay que corregir.
 
@@ -92,107 +92,19 @@ Detectar y agrupar errores es automatización (nivel 2). El agente encaja bien e
 - Diagnóstico en minutos en lugar de una investigación por error.
 - Visibilidad de un componente crítico que hoy solo se mira cuando falla.
 
-## H2. Iniciativa: Bloqueos de cuenta en AD (n.º 37 del catálogo)
-
-Cada bloqueo de cuenta en AD se diagnostica de forma automática: se localiza el equipo o servicio que origina los fallos y el soporte recibe la causa y la solución, o se escala a seguridad si parece un ataque.
-
-### H2.1 Qué hace y para qué sirve
-
-Cuando una cuenta de AD se bloquea por intentos fallidos, el soporte recibe la llamada y tiene que averiguar el origen: un móvil con la contraseña antigua, una unidad de red mapeada, una tarea programada o un ataque. La iniciativa recoge los eventos de bloqueo de los controladores de dominio, identifica el equipo o servicio que origina los fallos y entrega al soporte un diagnóstico listo, con la opción de desbloquear tras verificar al usuario. Sirve para resolver en minutos una de las incidencias más repetidas del soporte y para distinguir un problema de configuración de un ataque.
-
-### H2.2 Cómo se podría agentizar
-
-El agente interpreta los eventos y explica la causa en lenguaje llano: «la cuenta se bloquea cada 30 minutos desde el equipo SALA-REUNIONES-3, donde hay una sesión abierta con la contraseña anterior; cierre la sesión antes de desbloquear». Si los fallos vienen de muchas cuentas o de orígenes externos, lo trata como posible ataque y lo escala a seguridad. Puede atender al propio usuario por Teams, verificar su identidad y guiarle para resolver el origen antes de desbloquear.
-
-### H2.3 Pasos para hacerlo realidad
-
-**Fase 1. Auditoría en los controladores de dominio**
-
-1. GPO de auditoría avanzada en la OU Domain Controllers: Account Management (User Account Management) para el evento 4740, y Account Logon (Kerberos Authentication Service) para el 4771, más Logon para el 4625.
-2. Comprobar en el PDC emulator (Get-ADDomain | Select PDCEmulator) que el evento 4740 aparece.
-
-**Fase 2. Recogida de eventos**
-
-1. Conectar los DC a Azure Arc e instalar Azure Monitor Agent.
-2. Crear una regla de recopilación de datos con consulta XPath para los eventos 4740, 4771 y 4625 hacia Log Analytics.
-3. Alternativa: Microsoft Defender for Identity, que ya recoge y correlaciona estos eventos.
-
-**Fase 3. Diagnóstico automático**
-
-1. Consulta KQL sobre SecurityEvent | where EventID == 4740 para obtener la cuenta y CallerComputerName (equipo de origen del bloqueo).
-2. Cruzar con 4771 y 4625 para ver la frecuencia y el tipo de intento.
-3. Catálogo de causas frecuentes por origen: móvil con contraseña antigua, unidad mapeada, tarea programada o servicio con credenciales guardadas.
-
-**Fase 4. Autoservicio**
-
-1. Activar SSPR con escritura diferida de contraseñas y la opción de desbloquear la cuenta sin restablecer en Entra Connect.
-2. Comunicar a los usuarios el enlace de autoservicio (aka.ms/sspr).
-
-**Fase 5. Capa de agente**
-
-1. Agente de Copilot Studio en Teams: verifica la identidad del usuario (MFA o aprobación del responsable).
-2. Llama a un runbook en el Hybrid Runbook Worker que ejecuta Unlock-ADAccount con una gMSA delegada solo para desbloquear en las OU de usuarios.
-3. Explica al usuario la causa probable y cómo evitarla.
-4. Medir los tickets de desbloqueo antes y después.
-
-### H2.4 Qué se necesita
-
-- Azure Monitor Agent en los DC y Log Analytics (coste de ingesta).
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias, con permiso delegado de desbloqueo (escritura de lockoutTime).
-- Entra Connect con escritura diferida de contraseñas.
-- Licencia: P1 para SSPR con escritura diferida.
-
-### H2.5 Problema
-
-Los bloqueos de cuenta son una de las llamadas más repetidas al soporte, sobre todo tras un cambio de contraseña. Desbloquear es fácil, pero si no se encuentra el origen (un móvil con la contraseña antigua, una sesión abierta en otro equipo, una tarea programada, una unidad mapeada) la cuenta vuelve a bloquearse en minutos. Buscar el origen exige revisar eventos en los controladores de dominio, y hacerlo a mano lleva tiempo. A veces, además, el bloqueo es el síntoma de un ataque.
-
-### H2.6 Solución propuesta
-
-1. Recoger los eventos de bloqueo y de fallo de autenticación de los controladores de dominio en Log Analytics con Azure Monitor Agent.
-2. Ante cada bloqueo, identificar el equipo de origen y el tipo de fallo (Kerberos o NTLM).
-3. Si el origen es un equipo de la empresa, consultar en él, mediante Hybrid Runbook Worker, sesiones, servicios, tareas programadas y credenciales guardadas con esa cuenta.
-4. Entregar al soporte un diagnóstico con la causa probable y los pasos de solución.
-5. Permitir el desbloqueo desde el flujo tras verificar al usuario.
-6. Si los fallos vienen de muchas cuentas u orígenes desconocidos, escalar a seguridad (enlace con la iniciativa 30).
-
-### H2.7 Automatización frente a agentización
-
-Recoger eventos y localizar el origen es automatización (nivel 2). El agente interpreta el diagnóstico y lo explica al soporte o al propio usuario (nivel 3), distingue configuración de ataque y guía la solución. El desbloqueo sigue requiriendo verificar la identidad.
-
-### H2.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Azure Monitor Agent en los controladores de dominio | Envío de eventos de seguridad a Log Analytics | Detección |
-| Cuenta de AD delegada | Leer el estado de bloqueo y desbloquear cuentas en las OU de empleados | Resolución |
-| Acceso de lectura remota a equipos | Consultar sesiones, servicios y tareas | Encontrar el origen |
-| Licencias | Sin licencia de Entra; coste de ingesta en Log Analytics; Defender for Identity opcional | Según el alcance |
-
-### H2.9 Riesgos
-
-- **Desbloquear una cuenta atacada**. Mitigación: comprobar el patrón antes de desbloquear y verificar al usuario.
-- **Permisos remotos amplios** sobre los equipos. Mitigación: acceso de solo lectura y cuentas dedicadas.
-- **Volumen de eventos** de los controladores de dominio. Mitigación: recoger solo los identificadores de evento necesarios.
-
-### H2.10 Valor
-
-- Resolución en minutos de una de las incidencias más frecuentes.
-- Bloqueos que no se repiten porque se corrige la causa.
-- Detección temprana de ataques contra el dominio.
-
-## H3. Iniciativa: Equipos y cuentas obsoletos en AD (n.º 38 del catálogo)
+## H2. Iniciativa: Equipos y cuentas obsoletos en AD (n.º 55 del catálogo)
 
 Un proceso mensual detecta equipos y cuentas de usuario de AD sin actividad en 90 días, los deshabilita y mueve a una OU de cuarentena y, tras otro plazo, los elimina, consultando antes los casos dudosos.
 
-### H3.1 Qué hace y para qué sirve
+### H2.1 Qué hace y para qué sirve
 
-Cada mes se identifican en AD los equipos que no se autentican desde hace 90 días y las cuentas de usuario que no inician sesión desde hace el mismo tiempo, se deshabilitan y se mueven a una OU de cuarentena, y tras otro plazo se eliminan. Se coordina con la iniciativa 2 para los usuarios y con la 33 para los dispositivos híbridos. Sirve para reducir la superficie de ataque del dominio, mantener un inventario fiable y evitar que equipos olvidados sin parches sigan unidos al dominio.
+Cada mes se identifican en AD los equipos que no se autentican desde hace 90 días y las cuentas de usuario que no inician sesión desde hace el mismo tiempo, se deshabilitan y se mueven a una OU de cuarentena, y tras otro plazo se eliminan. Se coordina con la iniciativa 11 para los usuarios y con la 33 para los dispositivos híbridos. Sirve para reducir la superficie de ataque del dominio, mantener un inventario fiable y evitar que equipos olvidados sin parches sigan unidos al dominio.
 
-### H3.2 Cómo se podría agentizar
+### H2.2 Cómo se podría agentizar
 
 El agente revisa los casos dudosos: un servidor sin autenticación reciente que en realidad está apagado por estacionalidad, una cuenta de usuario que es en realidad una cuenta de servicio, un equipo que sigue en la CMDB. Propone la decisión con su justificación y la consulta al responsable antes de eliminar. También detecta patrones, como una OU entera de equipos de una oficina cerrada, y propone una limpieza en bloque.
 
-### H3.3 Pasos para hacerlo realidad
+### H2.3 Pasos para hacerlo realidad
 
 **Fase 1. Salvaguardas**
 
@@ -222,31 +134,31 @@ El agente revisa los casos dudosos: un servidor sin autenticación reciente que 
 
 1. El agente resume el informe y propone la lista mensual; la aprobación es humana.
 
-### H3.4 Qué se necesita
+### H2.4 Qué se necesita
 
 - Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias, con permisos para deshabilitar, mover y borrar.
 - Papelera de reciclaje de AD activada.
 - Storage Account para el registro de acciones.
 - Licencia: no requiere licencia de Entra.
 
-### H3.5 Problema
+### H2.5 Problema
 
 AD acumula equipos retirados, servidores apagados hace años y cuentas de usuarios que ya no están. Cada objeto obsoleto es un posible punto de entrada (un equipo sin parches que sigue unido al dominio, una cuenta con contraseña antigua), distorsiona el inventario y complica cualquier migración. La limpieza se hace en campañas esporádicas porque da miedo borrar algo que se usa.
 
-### H3.6 Solución propuesta
+### H2.6 Solución propuesta
 
 1. Cada mes, listar equipos y usuarios cuya última autenticación replicada supera 90 días.
 2. Excluir cuentas de servicio, cuentas de emergencia y objetos marcados como excepción.
-3. Contrastar los equipos con la CMDB y con Intune; los usuarios, con RR. HH. y con la iniciativa 2.
+3. Contrastar los equipos con la CMDB y con Intune; los usuarios, con RR. HH. y con la iniciativa 11.
 4. Deshabilitar y mover a una OU de cuarentena con la fecha anotada en la descripción.
 5. Tras 60 días en cuarentena sin reclamaciones, eliminar el objeto (con la papelera de reciclaje de AD activada).
 6. Informar a los responsables de cada OU de lo deshabilitado y lo eliminado.
 
-### H3.7 Automatización frente a agentización
+### H2.7 Automatización frente a agentización
 
 La detección y la cuarentena son automatización de nivel 4 sobre casos acotados y reversibles. El agente revisa los casos dudosos (nivel 3): servidores estacionales, cuentas de usuario que en realidad son de servicio, equipos que siguen en la CMDB. Propone la decisión y la consulta con el responsable antes de eliminar.
 
-### H3.8 Permisos y licencias
+### H2.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -255,208 +167,31 @@ La detección y la cuarentena son automatización de nivel 4 sobre casos acotado
 | `Mail.Send` acotado | Mismo buzón remitente | Informar a los responsables |
 | Licencias | Ninguna adicional | AD on-premises |
 
-### H3.9 Riesgos
+### H2.9 Riesgos
 
 - **Eliminar un servidor o una cuenta de servicio** que se usa de forma esporádica. Mitigación: cuarentena de 60 días, exclusiones y consulta al responsable.
 - **Atributo de última autenticación poco preciso** (se replica con retraso). Mitigación: umbral holgado de 90 días.
 - **Permisos de eliminación** en la cuenta del proceso. Mitigación: delegación limitada a OU concretas, nunca a contenedores de sistema.
 
-### H3.10 Valor
+### H2.10 Valor
 
 - Menor superficie de ataque en el dominio.
 - Inventario de AD fiable y coherente con Entra.
 - Migraciones y auditorías más sencillas.
 
-## H4. Iniciativa: Grupos privilegiados y cuentas de riesgo en AD (n.º 39 del catálogo)
-
-Una vigilancia continua alerta de cualquier cambio en los grupos privilegiados de AD, y una revisión semanal detecta cuentas con configuraciones de riesgo explotables por un atacante del dominio.
-
-### H4.1 Qué hace y para qué sirve
-
-Cada semana se revisan los miembros de los grupos privilegiados de AD (Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators) y se comparan con una línea base aprobada, alertando de cualquier cambio en tiempo casi real. También se detectan cuentas de riesgo: contraseñas que nunca caducan, cuentas con SPN vulnerables a kerberoasting, cuentas sin preautenticación Kerberos y delegaciones sin restricción. Sirve porque el dominio sigue siendo la llave maestra de un entorno híbrido: quien controla AD acaba controlando a los usuarios sincronizados.
-
-### H4.2 Cómo se podría agentizar
-
-El agente explica cada hallazgo y su riesgo concreto («esta cuenta de servicio tiene un SPN y una contraseña de 2014; un atacante con cualquier usuario del dominio puede obtener su hash y descifrarla sin conexión») y propone la corrección adecuada: convertirla en gMSA, quitar el SPN, retirar la pertenencia al grupo privilegiado. Ante un cambio en un grupo privilegiado, investiga quién lo hizo y si hay un cambio autorizado, y lo escala si no lo hay.
-
-### H4.3 Pasos para hacerlo realidad
-
-**Fase 1. Línea base**
-
-1. Runbook en el Hybrid Runbook Worker con una cuenta de solo lectura: Get-ADGroupMember -Recursive para Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins y Group Policy Creator Owners.
-2. Guardar la foto en la tabla PrivilegedGroupsBaseline de Storage y aprobarla con el responsable de AD.
-
-**Fase 2. Comparación diaria**
-
-1. Comparar la foto del día con la línea base: altas y bajas en cada grupo.
-2. Revisar Get-ADUser -Filter {adminCount -eq 1} para encontrar cuentas que fueron privilegiadas y conservan el atributo.
-
-**Fase 3. Riesgos de configuración**
-
-1. Cuentas privilegiadas con PasswordNeverExpires.
-2. Cuentas con DoesNotRequirePreAuth (expuestas a AS-REP roasting).
-3. Cuentas de usuario con servicePrincipalName (expuestas a Kerberoasting).
-4. Equipos o cuentas con delegación sin restricciones (TrustedForDelegation).
-5. Contraseñas de cuentas privilegiadas con más de un año.
-
-**Fase 4. Tiempo real**
-
-1. Recoger los eventos 4728, 4732 y 4756 (alta en grupos de seguridad) con Azure Monitor Agent, o usar las alertas de Defender for Identity.
-2. Alerta inmediata a Teams si el grupo afectado es privilegiado.
-
-**Fase 5. Endurecimiento y capa de agente**
-
-1. Recomendar el grupo Protected Users para administradores y un modelo de niveles (tiering).
-2. Opcional: auditoría periódica con PingCastle o Purple Knight.
-3. El agente prioriza los hallazgos y redacta el plan de corrección.
-
-### H4.4 Qué se necesita
-
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (lectura).
-- Log Analytics con Azure Monitor Agent en los DC, o Defender for Identity (incluido en M365 E5).
-- Storage Account (Table) para la línea base.
-- Licencia: no requiere licencia de Entra.
-
-### H4.5 Problema
-
-En un entorno híbrido, quien controla AD acaba controlando a los usuarios sincronizados con Entra. Los grupos privilegiados de AD acumulan miembros históricos, y muchas cuentas tienen configuraciones heredadas que los atacantes conocen bien: contraseñas que nunca caducan, SPN en cuentas de usuario con contraseñas débiles (kerberoasting), cuentas sin preautenticación Kerberos o delegaciones sin restricción. Nadie lo revisa de forma sistemática.
-
-### H4.6 Solución propuesta
-
-1. Definir la línea base de miembros de Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Server Operators, Backup Operators y Print Operators.
-2. Recoger los eventos de cambio de pertenencia a grupos de seguridad y alertar en minutos de cualquier cambio en esos grupos.
-3. Cada semana, comparar los miembros reales con la línea base.
-4. Detectar cuentas de riesgo: contraseña que nunca caduca, SPN en cuentas de usuario, sin preautenticación Kerberos, delegación sin restricción, contraseñas con más de un año en cuentas privilegiadas y miembros de AdminSDHolder inesperados.
-5. Enviar a seguridad el informe con la corrección propuesta para cada hallazgo.
-
-### H4.7 Automatización frente a agentización
-
-La detección de cambios y de configuraciones de riesgo es automatización (nivel 2). El agente explica cada hallazgo y su explotación en lenguaje llano y propone la corrección concreta (nivel 3). Ante un cambio en un grupo privilegiado, investiga quién lo hizo y si había un cambio autorizado. Las correcciones las aplica una persona.
-
-### H4.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Cuenta de AD de solo lectura | Lectura de grupos y atributos de cuentas | Revisión semanal |
-| Azure Monitor Agent en los controladores de dominio | Eventos de cambio de pertenencia a grupos | Alerta en minutos |
-| Microsoft Defender for Identity (opcional) | Detección avanzada de ataques al dominio | Complemento |
-| Licencias | Ninguna de Entra; Defender for Identity según el licenciamiento de seguridad existente | Según el alcance |
-
-### H4.9 Riesgos
-
-- **El propio informe es un mapa para un atacante**. Mitigación: distribución restringida y almacenamiento protegido.
-- **Corregir una cuenta de servicio** puede romper una aplicación. Mitigación: correcciones planificadas con el responsable (enlace con la iniciativa 40).
-- **Alertas por cambios planificados**. Mitigación: ventana de cambios y registro de autorizaciones.
-
-### H4.10 Valor
-
-- Protección de la llave maestra del entorno híbrido.
-- Cierre de técnicas de ataque muy conocidas y muy usadas.
-- Evidencia de control sobre las cuentas privilegiadas de AD.
-
-## H5. Iniciativa: KRBTGT, LAPS y cuentas de servicio (n.º 40 del catálogo)
-
-Un programa de higiene de secretos de AD rota la contraseña de KRBTGT de forma controlada, comprueba que Windows LAPS cubre todos los equipos y planifica la migración de las cuentas de servicio a gMSA.
-
-### H5.1 Qué hace y para qué sirve
-
-Tres tareas de higiene de secretos de AD que casi nunca se hacen a tiempo: rotar la contraseña de la cuenta KRBTGT de forma controlada (dos veces, con la espera de replicación entre ambas), comprobar que Windows LAPS gestiona la contraseña del administrador local de todos los equipos, e inventariar las cuentas de servicio con la antigüedad de su contraseña y su posible migración a gMSA. Se programa la rotación de KRBTGT, se informa de los equipos sin LAPS y se avisa a los responsables de las cuentas de servicio con contraseñas antiguas. Sirve para cerrar la puerta a ataques como el golden ticket o el movimiento lateral con la misma contraseña de administrador local en todos los equipos.
-
-### H5.2 Cómo se podría agentizar
-
-El agente planifica la rotación de KRBTGT comprobando antes la salud de la replicación entre controladores de dominio y prepara el informe de resultado. Para las cuentas de servicio, identifica en qué servidores y servicios se usan cruzando eventos de inicio de sesión, y propone un plan de migración a gMSA para cada una. Para los equipos sin LAPS, distingue entre equipos fuera de la directiva, sin el cliente o con errores, y propone la corrección. La rotación de KRBTGT siempre la aprueba una persona.
-
-### H5.3 Pasos para hacerlo realidad
-
-**Fase 1. KRBTGT**
-
-1. Runbook mensual de solo lectura: Get-ADUser krbtgt -Properties PasswordLastSet.
-2. Avisar si han pasado más de 180 días.
-3. Rotación manual con aprobación: descargar el script New-KrbtgtKeys.ps1 de Microsoft y ejecutarlo primero en modo simulación.
-4. Primera rotación, esperar más que la vida máxima del ticket (10 horas por defecto) y comprobar la replicación, y después la segunda rotación.
-
-**Fase 2. Windows LAPS**
-
-1. Actualizar el esquema con Update-LapsADSchema y dar permisos al equipo con Set-LapsADComputerSelfPermission en las OU de equipos.
-2. GPO de Windows LAPS con copia de la contraseña en AD (o en Entra para equipos unidos a Entra), complejidad y rotación.
-3. Runbook: Get-ADComputer -Filter \* -Properties msLAPS-PasswordExpirationTime para detectar equipos sin contraseña gestionada.
-4. Avisar al equipo de puesto de trabajo con la lista.
-
-**Fase 3. Inventario de cuentas de servicio**
-
-1. Get-ADServiceAccount -Filter \* para listar las gMSA existentes.
-2. Localizar cuentas de servicio clásicas: usuarios con servicePrincipalName y PasswordNeverExpires.
-3. Priorizar su migración por riesgo.
-
-**Fase 4. Migración a gMSA**
-
-1. Crear la clave raíz KDS una sola vez: Add-KdsRootKey.
-2. New-ADServiceAccount -PrincipalsAllowedToRetrieveManagedPassword con el grupo de servidores que la usarán.
-3. Install-ADServiceAccount y Test-ADServiceAccount en el servidor y cambiar el servicio a la gMSA.
-4. Deshabilitar la cuenta clásica tras un periodo de prueba.
-
-**Fase 5. Capa de agente**
-
-1. El runbook solo informa y avisa; la rotación de KRBTGT y las migraciones las ejecuta una persona con aprobación.
-2. El agente prepara el plan de migración de cada cuenta de servicio con sus dependencias.
-
-### H5.4 Qué se necesita
-
-- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (lectura).
-- Domain Admins solo para la rotación de KRBTGT, activado bajo demanda.
-- Windows LAPS (Windows Server 2019 o posterior, actualizaciones de abril de 2023 en adelante).
-- Licencia: no requiere licencia de Entra.
-
-### H5.5 Problema
-
-Hay secretos de AD que casi nunca se cambian porque da miedo romper algo. La contraseña de KRBTGT, que firma todos los tickets Kerberos, lleva años sin rotarse en muchas organizaciones, lo que facilita ataques de golden ticket. Muchos equipos comparten la misma contraseña de administrador local, lo que permite el movimiento lateral. Y las cuentas de servicio tienen contraseñas antiguas que nadie se atreve a cambiar porque no se sabe dónde se usan.
-
-### H5.6 Solución propuesta
-
-1. **KRBTGT**: comprobar la salud de la replicación entre controladores de dominio, rotar la contraseña, esperar a que replique y al tiempo de vida máximo de los tickets, y rotarla una segunda vez. Repetir cada 6 meses o tras cualquier incidente.
-2. **LAPS**: cada semana, listar los equipos sin contraseña gestionada por Windows LAPS o con la contraseña caducada, y clasificar la causa.
-3. **Cuentas de servicio**: inventariar las cuentas de servicio, la antigüedad de su contraseña y dónde se usan según los eventos de inicio de sesión.
-4. Priorizar la migración a gMSA de las cuentas con privilegios y contraseñas más antiguas.
-5. Avisar a los responsables y seguir el avance.
-
-### H5.7 Automatización frente a agentización
-
-La rotación de KRBTGT y las comprobaciones de LAPS son automatización con aprobación humana previa para la rotación (nivel 3 con ejecución automática). El agente aporta en la planificación (nivel 3): comprueba la salud previa, identifica dónde se usa cada cuenta de servicio cruzando eventos y redacta el plan de migración de cada una a gMSA.
-
-### H5.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Cuenta con permiso para restablecer la contraseña de KRBTGT | Uso puntual, con aprobación y registro | Rotación |
-| Cuenta de AD de solo lectura | Atributos de LAPS (sin leer las contraseñas) y de cuentas de servicio | Comprobaciones |
-| Azure Monitor Agent en los controladores de dominio | Eventos de inicio de sesión de cuentas de servicio | Saber dónde se usan |
-| Licencias | Ninguna adicional; Windows LAPS está integrado en las versiones actuales de Windows | AD on-premises |
-
-### H5.9 Riesgos
-
-- **Rotar KRBTGT dos veces seguidas** sin esperar invalida todos los tickets y provoca cortes. Mitigación: procedimiento con espera y comprobación de replicación.
-- **Romper servicios al cambiar contraseñas** de cuentas de servicio. Mitigación: migración planificada con el responsable de cada aplicación.
-- **Cuenta de rotación muy privilegiada**. Mitigación: uso solo bajo aprobación y con registro.
-
-### H5.10 Valor
-
-- Cierre de ataques de persistencia como el golden ticket.
-- Fin de la contraseña de administrador local compartida.
-- Cuentas de servicio con contraseñas gestionadas y rotadas de forma automática.
-
-## H6. Iniciativa: Salud de los agentes y servicios híbridos (n.º 59 del catálogo)
+## H3. Iniciativa: Salud de los agentes y servicios híbridos (n.º 56 del catálogo)
 
 Vigila los componentes que unen AD con la nube (agentes de autenticación PTA, Cloud Sync, conectores de Application Proxy y la versión de Entra Connect) y avisa antes de que un agente caído o una versión sin soporte corte el servicio.
 
-### H6.1 Qué hace y para qué sirve
+### H3.1 Qué hace y para qué sirve
 
 Un entorno híbrido depende de varios agentes instalados en servidores propios: los de autenticación de paso (PTA), los de Cloud Sync, los conectores de Application Proxy y el propio Entra Connect, que tiene versiones con fecha de fin de soporte. Si un agente se cae y no hay redundancia, los usuarios no pueden iniciar sesión o las aplicaciones publicadas dejan de responder. Esta iniciativa comprueba cada día el estado de todos esos agentes, que haya al menos dos activos por función, que las versiones estén soportadas y que los certificados de los agentes no caduquen. Sirve para evitar caídas de inicio de sesión que afectan a toda la empresa.
 
-### H6.2 Cómo se podría agentizar
+### H3.2 Cómo se podría agentizar
 
 El agente diagnostica la causa probable de un agente inactivo (servidor apagado, servicio parado, problema de red o proxy, certificado caducado) a partir del estado y los registros del servidor, y propone la corrección. Planifica las actualizaciones de versión con su ventana.
 
-### H6.3 Pasos para hacerlo realidad
+### H3.3 Pasos para hacerlo realidad
 
 **Fase 1. Permisos y servidores**
 
@@ -486,7 +221,7 @@ El agente diagnostica la causa probable de un agente inactivo (servidor apagado,
 1. El agente diagnostica la causa de cada agente inactivo y propone la corrección.
 2. Planifica las actualizaciones con el responsable de los servidores.
 
-### H6.4 Qué se necesita
+### H3.4 Qué se necesita
 
 - Automation Account (PowerShell 7.4) con identidad administrada de sistema.
 - Graph: Directory.Read.All y acceso a las API beta de onPremisesPublishingProfiles.
@@ -494,22 +229,22 @@ El agente diagnostica la causa probable de un agente inactivo (servidor apagado,
 - Entra Connect Health.
 - Licencia: P1 (Application Proxy y Connect Health).
 
-### H6.5 Problema
+### H3.5 Problema
 
 Los agentes híbridos se instalan una vez y se olvidan. Cuando uno cae y era el único activo, nadie puede iniciar sesión o las aplicaciones publicadas dejan de responder, y la causa se busca bajo presión.
 
-### H6.6 Solución propuesta
+### H3.6 Solución propuesta
 
 1. Comprobar cada día el estado de todos los agentes híbridos.
 2. Garantizar redundancia por función.
 3. Vigilar versiones y fin de soporte.
 4. Diagnosticar y corregir los agentes caídos.
 
-### H6.7 Automatización frente a agentización
+### H3.7 Automatización frente a agentización
 
 La comprobación y los avisos son automatización (nivel 2). El diagnóstico de causas es agentizable.
 
-### H6.8 Permisos y licencias
+### H3.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -517,31 +252,31 @@ La comprobación y los avisos son automatización (nivel 2). El diagnóstico de 
 | Hybrid Runbook Worker | Lectura en los servidores | Versiones y diagnóstico |
 | Licencias | P1 | Application Proxy y Connect Health |
 
-### H6.9 Riesgos
+### H3.9 Riesgos
 
-- **APIs en beta que cambian**. Mitigación: aislar las llamadas en un módulo y revisarlas con los cambios de Microsoft (iniciativa G7).
+- **APIs en beta que cambian**. Mitigación: aislar las llamadas en un módulo y revisarlas con los cambios de Microsoft (iniciativa G3).
 - **Permiso de escritura en APIs de publicación**. Mitigación: el runbook solo lee y se registra cada llamada.
 - **Servidores sin acceso de gestión**. Mitigación: Azure Arc como requisito.
 
-### H6.10 Valor
+### H3.10 Valor
 
 - Sin caídas de inicio de sesión por agentes olvidados.
 - Redundancia comprobada a diario.
 - Versiones siempre soportadas.
 
-## H7. Iniciativa: Copia, cambios e higiene de las directivas de grupo (n.º 60 del catálogo)
+## H4. Iniciativa: Copia, cambios e higiene de las directivas de grupo (n.º 57 del catálogo)
 
 Hace copia diaria de todas las GPO, detecta y explica cada cambio, y localiza las GPO sin vincular, vacías o con permisos incorrectos.
 
-### H7.1 Qué hace y para qué sirve
+### H4.1 Qué hace y para qué sirve
 
 Las directivas de grupo siguen configurando la seguridad de todos los equipos del dominio, y un cambio erróneo o malicioso se propaga a miles de equipos en minutos. Aun así, muchas organizaciones no tienen copia de las GPO ni saben quién cambió qué. Esta iniciativa hace copia diaria de todas las GPO, guarda sus informes en Git para ver las diferencias, alerta de cada cambio con quién lo hizo y revisa la higiene: GPO sin vincular, vacías, deshabilitadas o con permisos que impiden su aplicación. Sirve para poder deshacer un cambio en minutos y para que el inventario de GPO no crezca sin control.
 
-### H7.2 Cómo se podría agentizar
+### H4.2 Cómo se podría agentizar
 
 El agente explica cada cambio de GPO en lenguaje claro (qué configuración cambió, a qué equipos afecta y si reduce la seguridad) para que el responsable decida si es legítimo. También propone qué GPO se pueden consolidar o retirar.
 
-### H7.3 Pasos para hacerlo realidad
+### H4.3 Pasos para hacerlo realidad
 
 **Fase 1. Preparar**
 
@@ -575,7 +310,7 @@ El agente explica cada cambio de GPO en lenguaje claro (qué configuración camb
 1. El agente explica cada cambio y su impacto de seguridad.
 2. Propone consolidaciones y retiradas; las decide el responsable de AD.
 
-### H7.4 Qué se necesita
+### H4.4 Qué se necesita
 
 - Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo de lectura sobre las GPO.
 - Módulo GroupPolicy (RSAT).
@@ -583,22 +318,22 @@ El agente explica cada cambio de GPO en lenguaje claro (qué configuración camb
 - Repositorio Git y Storage Account con inmutabilidad.
 - Licencia: no requiere licencia de Entra.
 
-### H7.5 Problema
+### H4.5 Problema
 
 Sin copia ni historial de las GPO, un cambio erróneo es difícil de deshacer y un cambio malicioso es difícil de detectar. Con los años se acumulan cientos de GPO sin vincular o vacías que nadie entiende.
 
-### H7.6 Solución propuesta
+### H4.6 Solución propuesta
 
 1. Copia diaria de todas las GPO.
 2. Historial de cambios en Git con autor.
 3. Alerta y explicación de cada cambio.
 4. Revisión mensual de higiene.
 
-### H7.7 Automatización frente a agentización
+### H4.7 Automatización frente a agentización
 
 La copia, el historial y la detección son automatización (nivel 1 y 2). La explicación de cada cambio es agentizable. La restauración y la retirada son decisiones humanas.
 
-### H7.8 Permisos y licencias
+### H4.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -607,17 +342,282 @@ La copia, el historial y la detección son automatización (nivel 1 y 2). La exp
 | Edición de GPO | Solo para restaurar, con aprobación | Restauración |
 | Licencias | Ninguna de Entra | AD on-premises |
 
-### H7.9 Riesgos
+### H4.9 Riesgos
 
 - **Copias con información sensible**: las GPO pueden contener rutas y configuraciones internas. Mitigación: repositorio privado y acceso restringido.
 - **Restaurar una GPO equivocada**. Mitigación: procedimiento probado y aprobación.
 - **Auditoría no habilitada**. Mitigación: habilitar la auditoría de cambios en el servicio de directorio como requisito.
 
-### H7.10 Valor
+### H4.10 Valor
 
 - Cualquier GPO restaurable en minutos.
 - Cada cambio con autor y explicación.
 - Inventario de GPO limpio.
+
+## H5. Iniciativa: Bloqueos de cuenta en AD (n.º 58 del catálogo)
+
+Cada bloqueo de cuenta en AD se diagnostica de forma automática: se localiza el equipo o servicio que origina los fallos y el soporte recibe la causa y la solución, o se escala a seguridad si parece un ataque.
+
+### H5.1 Qué hace y para qué sirve
+
+Cuando una cuenta de AD se bloquea por intentos fallidos, el soporte recibe la llamada y tiene que averiguar el origen: un móvil con la contraseña antigua, una unidad de red mapeada, una tarea programada o un ataque. La iniciativa recoge los eventos de bloqueo de los controladores de dominio, identifica el equipo o servicio que origina los fallos y entrega al soporte un diagnóstico listo, con la opción de desbloquear tras verificar al usuario. Sirve para resolver en minutos una de las incidencias más repetidas del soporte y para distinguir un problema de configuración de un ataque.
+
+### H5.2 Cómo se podría agentizar
+
+El agente interpreta los eventos y explica la causa en lenguaje llano: «la cuenta se bloquea cada 30 minutos desde el equipo SALA-REUNIONES-3, donde hay una sesión abierta con la contraseña anterior; cierre la sesión antes de desbloquear». Si los fallos vienen de muchas cuentas o de orígenes externos, lo trata como posible ataque y lo escala a seguridad. Puede atender al propio usuario por Teams, verificar su identidad y guiarle para resolver el origen antes de desbloquear.
+
+### H5.3 Pasos para hacerlo realidad
+
+**Fase 1. Auditoría en los controladores de dominio**
+
+1. GPO de auditoría avanzada en la OU Domain Controllers: Account Management (User Account Management) para el evento 4740, y Account Logon (Kerberos Authentication Service) para el 4771, más Logon para el 4625.
+2. Comprobar en el PDC emulator (Get-ADDomain | Select PDCEmulator) que el evento 4740 aparece.
+
+**Fase 2. Recogida de eventos**
+
+1. Conectar los DC a Azure Arc e instalar Azure Monitor Agent.
+2. Crear una regla de recopilación de datos con consulta XPath para los eventos 4740, 4771 y 4625 hacia Log Analytics.
+3. Alternativa: Microsoft Defender for Identity, que ya recoge y correlaciona estos eventos.
+
+**Fase 3. Diagnóstico automático**
+
+1. Consulta KQL sobre SecurityEvent | where EventID == 4740 para obtener la cuenta y CallerComputerName (equipo de origen del bloqueo).
+2. Cruzar con 4771 y 4625 para ver la frecuencia y el tipo de intento.
+3. Catálogo de causas frecuentes por origen: móvil con contraseña antigua, unidad mapeada, tarea programada o servicio con credenciales guardadas.
+
+**Fase 4. Autoservicio**
+
+1. Activar SSPR con escritura diferida de contraseñas y la opción de desbloquear la cuenta sin restablecer en Entra Connect.
+2. Comunicar a los usuarios el enlace de autoservicio (aka.ms/sspr).
+
+**Fase 5. Capa de agente**
+
+1. Agente de Copilot Studio en Teams: verifica la identidad del usuario (MFA o aprobación del responsable).
+2. Llama a un runbook en el Hybrid Runbook Worker que ejecuta Unlock-ADAccount con una gMSA delegada solo para desbloquear en las OU de usuarios.
+3. Explica al usuario la causa probable y cómo evitarla.
+4. Medir los tickets de desbloqueo antes y después.
+
+### H5.4 Qué se necesita
+
+- Azure Monitor Agent en los DC y Log Analytics (coste de ingesta).
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias, con permiso delegado de desbloqueo (escritura de lockoutTime).
+- Entra Connect con escritura diferida de contraseñas.
+- Licencia: P1 para SSPR con escritura diferida.
+
+### H5.5 Problema
+
+Los bloqueos de cuenta son una de las llamadas más repetidas al soporte, sobre todo tras un cambio de contraseña. Desbloquear es fácil, pero si no se encuentra el origen (un móvil con la contraseña antigua, una sesión abierta en otro equipo, una tarea programada, una unidad mapeada) la cuenta vuelve a bloquearse en minutos. Buscar el origen exige revisar eventos en los controladores de dominio, y hacerlo a mano lleva tiempo. A veces, además, el bloqueo es el síntoma de un ataque.
+
+### H5.6 Solución propuesta
+
+1. Recoger los eventos de bloqueo y de fallo de autenticación de los controladores de dominio en Log Analytics con Azure Monitor Agent.
+2. Ante cada bloqueo, identificar el equipo de origen y el tipo de fallo (Kerberos o NTLM).
+3. Si el origen es un equipo de la empresa, consultar en él, mediante Hybrid Runbook Worker, sesiones, servicios, tareas programadas y credenciales guardadas con esa cuenta.
+4. Entregar al soporte un diagnóstico con la causa probable y los pasos de solución.
+5. Permitir el desbloqueo desde el flujo tras verificar al usuario.
+6. Si los fallos vienen de muchas cuentas u orígenes desconocidos, escalar a seguridad (enlace con la iniciativa 42).
+
+### H5.7 Automatización frente a agentización
+
+Recoger eventos y localizar el origen es automatización (nivel 2). El agente interpreta el diagnóstico y lo explica al soporte o al propio usuario (nivel 3), distingue configuración de ataque y guía la solución. El desbloqueo sigue requiriendo verificar la identidad.
+
+### H5.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Azure Monitor Agent en los controladores de dominio | Envío de eventos de seguridad a Log Analytics | Detección |
+| Cuenta de AD delegada | Leer el estado de bloqueo y desbloquear cuentas en las OU de empleados | Resolución |
+| Acceso de lectura remota a equipos | Consultar sesiones, servicios y tareas | Encontrar el origen |
+| Licencias | Sin licencia de Entra; coste de ingesta en Log Analytics; Defender for Identity opcional | Según el alcance |
+
+### H5.9 Riesgos
+
+- **Desbloquear una cuenta atacada**. Mitigación: comprobar el patrón antes de desbloquear y verificar al usuario.
+- **Permisos remotos amplios** sobre los equipos. Mitigación: acceso de solo lectura y cuentas dedicadas.
+- **Volumen de eventos** de los controladores de dominio. Mitigación: recoger solo los identificadores de evento necesarios.
+
+### H5.10 Valor
+
+- Resolución en minutos de una de las incidencias más frecuentes.
+- Bloqueos que no se repiten porque se corrige la causa.
+- Detección temprana de ataques contra el dominio.
+
+## H6. Iniciativa: Grupos privilegiados y cuentas de riesgo en AD (n.º 59 del catálogo)
+
+Una vigilancia continua alerta de cualquier cambio en los grupos privilegiados de AD, y una revisión semanal detecta cuentas con configuraciones de riesgo explotables por un atacante del dominio.
+
+### H6.1 Qué hace y para qué sirve
+
+Cada semana se revisan los miembros de los grupos privilegiados de AD (Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators) y se comparan con una línea base aprobada, alertando de cualquier cambio en tiempo casi real. También se detectan cuentas de riesgo: contraseñas que nunca caducan, cuentas con SPN vulnerables a kerberoasting, cuentas sin preautenticación Kerberos y delegaciones sin restricción. Sirve porque el dominio sigue siendo la llave maestra de un entorno híbrido: quien controla AD acaba controlando a los usuarios sincronizados.
+
+### H6.2 Cómo se podría agentizar
+
+El agente explica cada hallazgo y su riesgo concreto («esta cuenta de servicio tiene un SPN y una contraseña de 2014; un atacante con cualquier usuario del dominio puede obtener su hash y descifrarla sin conexión») y propone la corrección adecuada: convertirla en gMSA, quitar el SPN, retirar la pertenencia al grupo privilegiado. Ante un cambio en un grupo privilegiado, investiga quién lo hizo y si hay un cambio autorizado, y lo escala si no lo hay.
+
+### H6.3 Pasos para hacerlo realidad
+
+**Fase 1. Línea base**
+
+1. Runbook en el Hybrid Runbook Worker con una cuenta de solo lectura: Get-ADGroupMember -Recursive para Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins y Group Policy Creator Owners.
+2. Guardar la foto en la tabla PrivilegedGroupsBaseline de Storage y aprobarla con el responsable de AD.
+
+**Fase 2. Comparación diaria**
+
+1. Comparar la foto del día con la línea base: altas y bajas en cada grupo.
+2. Revisar Get-ADUser -Filter {adminCount -eq 1} para encontrar cuentas que fueron privilegiadas y conservan el atributo.
+
+**Fase 3. Riesgos de configuración**
+
+1. Cuentas privilegiadas con PasswordNeverExpires.
+2. Cuentas con DoesNotRequirePreAuth (expuestas a AS-REP roasting).
+3. Cuentas de usuario con servicePrincipalName (expuestas a Kerberoasting).
+4. Equipos o cuentas con delegación sin restricciones (TrustedForDelegation).
+5. Contraseñas de cuentas privilegiadas con más de un año.
+
+**Fase 4. Tiempo real**
+
+1. Recoger los eventos 4728, 4732 y 4756 (alta en grupos de seguridad) con Azure Monitor Agent, o usar las alertas de Defender for Identity.
+2. Alerta inmediata a Teams si el grupo afectado es privilegiado.
+
+**Fase 5. Endurecimiento y capa de agente**
+
+1. Recomendar el grupo Protected Users para administradores y un modelo de niveles (tiering).
+2. Opcional: auditoría periódica con PingCastle o Purple Knight.
+3. El agente prioriza los hallazgos y redacta el plan de corrección.
+
+### H6.4 Qué se necesita
+
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (lectura).
+- Log Analytics con Azure Monitor Agent en los DC, o Defender for Identity (incluido en M365 E5).
+- Storage Account (Table) para la línea base.
+- Licencia: no requiere licencia de Entra.
+
+### H6.5 Problema
+
+En un entorno híbrido, quien controla AD acaba controlando a los usuarios sincronizados con Entra. Los grupos privilegiados de AD acumulan miembros históricos, y muchas cuentas tienen configuraciones heredadas que los atacantes conocen bien: contraseñas que nunca caducan, SPN en cuentas de usuario con contraseñas débiles (kerberoasting), cuentas sin preautenticación Kerberos o delegaciones sin restricción. Nadie lo revisa de forma sistemática.
+
+### H6.6 Solución propuesta
+
+1. Definir la línea base de miembros de Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Server Operators, Backup Operators y Print Operators.
+2. Recoger los eventos de cambio de pertenencia a grupos de seguridad y alertar en minutos de cualquier cambio en esos grupos.
+3. Cada semana, comparar los miembros reales con la línea base.
+4. Detectar cuentas de riesgo: contraseña que nunca caduca, SPN en cuentas de usuario, sin preautenticación Kerberos, delegación sin restricción, contraseñas con más de un año en cuentas privilegiadas y miembros de AdminSDHolder inesperados.
+5. Enviar a seguridad el informe con la corrección propuesta para cada hallazgo.
+
+### H6.7 Automatización frente a agentización
+
+La detección de cambios y de configuraciones de riesgo es automatización (nivel 2). El agente explica cada hallazgo y su explotación en lenguaje llano y propone la corrección concreta (nivel 3). Ante un cambio en un grupo privilegiado, investiga quién lo hizo y si había un cambio autorizado. Las correcciones las aplica una persona.
+
+### H6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Cuenta de AD de solo lectura | Lectura de grupos y atributos de cuentas | Revisión semanal |
+| Azure Monitor Agent en los controladores de dominio | Eventos de cambio de pertenencia a grupos | Alerta en minutos |
+| Microsoft Defender for Identity (opcional) | Detección avanzada de ataques al dominio | Complemento |
+| Licencias | Ninguna de Entra; Defender for Identity según el licenciamiento de seguridad existente | Según el alcance |
+
+### H6.9 Riesgos
+
+- **El propio informe es un mapa para un atacante**. Mitigación: distribución restringida y almacenamiento protegido.
+- **Corregir una cuenta de servicio** puede romper una aplicación. Mitigación: correcciones planificadas con el responsable (enlace con la iniciativa 60).
+- **Alertas por cambios planificados**. Mitigación: ventana de cambios y registro de autorizaciones.
+
+### H6.10 Valor
+
+- Protección de la llave maestra del entorno híbrido.
+- Cierre de técnicas de ataque muy conocidas y muy usadas.
+- Evidencia de control sobre las cuentas privilegiadas de AD.
+
+## H7. Iniciativa: KRBTGT, LAPS y cuentas de servicio (n.º 60 del catálogo)
+
+Un programa de higiene de secretos de AD rota la contraseña de KRBTGT de forma controlada, comprueba que Windows LAPS cubre todos los equipos y planifica la migración de las cuentas de servicio a gMSA.
+
+### H7.1 Qué hace y para qué sirve
+
+Tres tareas de higiene de secretos de AD que casi nunca se hacen a tiempo: rotar la contraseña de la cuenta KRBTGT de forma controlada (dos veces, con la espera de replicación entre ambas), comprobar que Windows LAPS gestiona la contraseña del administrador local de todos los equipos, e inventariar las cuentas de servicio con la antigüedad de su contraseña y su posible migración a gMSA. Se programa la rotación de KRBTGT, se informa de los equipos sin LAPS y se avisa a los responsables de las cuentas de servicio con contraseñas antiguas. Sirve para cerrar la puerta a ataques como el golden ticket o el movimiento lateral con la misma contraseña de administrador local en todos los equipos.
+
+### H7.2 Cómo se podría agentizar
+
+El agente planifica la rotación de KRBTGT comprobando antes la salud de la replicación entre controladores de dominio y prepara el informe de resultado. Para las cuentas de servicio, identifica en qué servidores y servicios se usan cruzando eventos de inicio de sesión, y propone un plan de migración a gMSA para cada una. Para los equipos sin LAPS, distingue entre equipos fuera de la directiva, sin el cliente o con errores, y propone la corrección. La rotación de KRBTGT siempre la aprueba una persona.
+
+### H7.3 Pasos para hacerlo realidad
+
+**Fase 1. KRBTGT**
+
+1. Runbook mensual de solo lectura: Get-ADUser krbtgt -Properties PasswordLastSet.
+2. Avisar si han pasado más de 180 días.
+3. Rotación manual con aprobación: descargar el script New-KrbtgtKeys.ps1 de Microsoft y ejecutarlo primero en modo simulación.
+4. Primera rotación, esperar más que la vida máxima del ticket (10 horas por defecto) y comprobar la replicación, y después la segunda rotación.
+
+**Fase 2. Windows LAPS**
+
+1. Actualizar el esquema con Update-LapsADSchema y dar permisos al equipo con Set-LapsADComputerSelfPermission en las OU de equipos.
+2. GPO de Windows LAPS con copia de la contraseña en AD (o en Entra para equipos unidos a Entra), complejidad y rotación.
+3. Runbook: Get-ADComputer -Filter \* -Properties msLAPS-PasswordExpirationTime para detectar equipos sin contraseña gestionada.
+4. Avisar al equipo de puesto de trabajo con la lista.
+
+**Fase 3. Inventario de cuentas de servicio**
+
+1. Get-ADServiceAccount -Filter \* para listar las gMSA existentes.
+2. Localizar cuentas de servicio clásicas: usuarios con servicePrincipalName y PasswordNeverExpires.
+3. Priorizar su migración por riesgo.
+
+**Fase 4. Migración a gMSA**
+
+1. Crear la clave raíz KDS una sola vez: Add-KdsRootKey.
+2. New-ADServiceAccount -PrincipalsAllowedToRetrieveManagedPassword con el grupo de servidores que la usarán.
+3. Install-ADServiceAccount y Test-ADServiceAccount en el servidor y cambiar el servicio a la gMSA.
+4. Deshabilitar la cuenta clásica tras un periodo de prueba.
+
+**Fase 5. Capa de agente**
+
+1. El runbook solo informa y avisa; la rotación de KRBTGT y las migraciones las ejecuta una persona con aprobación.
+2. El agente prepara el plan de migración de cada cuenta de servicio con sus dependencias.
+
+### H7.4 Qué se necesita
+
+- Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU necesarias (lectura).
+- Domain Admins solo para la rotación de KRBTGT, activado bajo demanda.
+- Windows LAPS (Windows Server 2019 o posterior, actualizaciones de abril de 2023 en adelante).
+- Licencia: no requiere licencia de Entra.
+
+### H7.5 Problema
+
+Hay secretos de AD que casi nunca se cambian porque da miedo romper algo. La contraseña de KRBTGT, que firma todos los tickets Kerberos, lleva años sin rotarse en muchas organizaciones, lo que facilita ataques de golden ticket. Muchos equipos comparten la misma contraseña de administrador local, lo que permite el movimiento lateral. Y las cuentas de servicio tienen contraseñas antiguas que nadie se atreve a cambiar porque no se sabe dónde se usan.
+
+### H7.6 Solución propuesta
+
+1. **KRBTGT**: comprobar la salud de la replicación entre controladores de dominio, rotar la contraseña, esperar a que replique y al tiempo de vida máximo de los tickets, y rotarla una segunda vez. Repetir cada 6 meses o tras cualquier incidente.
+2. **LAPS**: cada semana, listar los equipos sin contraseña gestionada por Windows LAPS o con la contraseña caducada, y clasificar la causa.
+3. **Cuentas de servicio**: inventariar las cuentas de servicio, la antigüedad de su contraseña y dónde se usan según los eventos de inicio de sesión.
+4. Priorizar la migración a gMSA de las cuentas con privilegios y contraseñas más antiguas.
+5. Avisar a los responsables y seguir el avance.
+
+### H7.7 Automatización frente a agentización
+
+La rotación de KRBTGT y las comprobaciones de LAPS son automatización con aprobación humana previa para la rotación (nivel 3 con ejecución automática). El agente aporta en la planificación (nivel 3): comprueba la salud previa, identifica dónde se usa cada cuenta de servicio cruzando eventos y redacta el plan de migración de cada una a gMSA.
+
+### H7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Cuenta con permiso para restablecer la contraseña de KRBTGT | Uso puntual, con aprobación y registro | Rotación |
+| Cuenta de AD de solo lectura | Atributos de LAPS (sin leer las contraseñas) y de cuentas de servicio | Comprobaciones |
+| Azure Monitor Agent en los controladores de dominio | Eventos de inicio de sesión de cuentas de servicio | Saber dónde se usan |
+| Licencias | Ninguna adicional; Windows LAPS está integrado en las versiones actuales de Windows | AD on-premises |
+
+### H7.9 Riesgos
+
+- **Rotar KRBTGT dos veces seguidas** sin esperar invalida todos los tickets y provoca cortes. Mitigación: procedimiento con espera y comprobación de replicación.
+- **Romper servicios al cambiar contraseñas** de cuentas de servicio. Mitigación: migración planificada con el responsable de cada aplicación.
+- **Cuenta de rotación muy privilegiada**. Mitigación: uso solo bajo aprobación y con registro.
+
+### H7.10 Valor
+
+- Cierre de ataques de persistencia como el golden ticket.
+- Fin de la contraseña de administrador local compartida.
+- Cuentas de servicio con contraseñas gestionadas y rotadas de forma automática.
 
 
 ---

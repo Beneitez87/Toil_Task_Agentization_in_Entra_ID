@@ -116,19 +116,403 @@ El núcleo es automatización pura (nivel 2, avisar): fechas y umbrales son dete
 - Inventario vivo de apps y owners como efecto secundario.
 - Piloto de bajo riesgo: solo lee del directorio y envía correos, sin modificar nada.
 
-## A2. Iniciativa: Permisos excesivos y apps sin uso (n.º 5 del catálogo)
+## A2. Iniciativa: Solicitudes de consentimiento de administrador (n.º 2 del catálogo)
 
-Un informe mensual identifica las aplicaciones con permisos de Graph peligrosos, los consentimientos amplios concedidos por usuarios y las apps que nadie usa desde hace 90 días, y pide a cada owner que justifique o retire.
+Un proceso diario reúne las solicitudes de consentimiento de administrador pendientes, investiga cada aplicación y envía a los revisores una recomendación razonada, con recordatorios para las que se eternizan.
 
 ### A2.1 Qué hace y para qué sirve
 
-Cada mes se recorren todas las aplicaciones del tenant con sus permisos de Graph, tanto los de aplicación como los delegados que hayan concedido los usuarios, y se cruzan con su última actividad. Se clasifican en cuatro grupos: con permisos de alto riesgo y en uso, con permisos de alto riesgo y sin uso, sin uso en general, y sin owner. Cada owner recibe su lista y debe justificar o retirar; las apps sin uso ni justificación se deshabilitan, sin borrarlas, para poder volver atrás. Sirve para cerrar una de las vías de ataque más explotadas en Microsoft 365: aplicaciones olvidadas con permisos como leer todo el correo o escribir en el directorio.
+Cuando un usuario intenta usar una aplicación que pide permisos que él no puede conceder, Entra genera una solicitud de consentimiento de administrador. Hoy esas solicitudes se acumulan en el portal hasta que alguien las mira. La iniciativa revisa cada día las solicitudes pendientes, reúne la información de cada aplicación (editor, si está verificado, permisos solicitados, cuántos usuarios la piden) y envía a los revisores un resumen con una recomendación. Las que llevan más de unos días sin respuesta se recuerdan, y las que caducan se notifican al usuario. Sirve para que los usuarios no esperen semanas por una herramienta legítima y, a la vez, para que nadie apruebe a ciegas una aplicación con permisos peligrosos.
 
 ### A2.2 Cómo se podría agentizar
 
-El agente traduce los permisos técnicos a riesgos que el owner entiende. En lugar de «la app tiene Mail.ReadWrite», explica «esta aplicación puede leer, modificar y borrar el correo de cualquier persona de la empresa sin que nadie inicie sesión». Después propone una alternativa más acotada, como Sites.Selected en lugar de acceso a todos los sitios de SharePoint, o RBAC for Applications para limitar el correo a un buzón. También puede investigar una app de terceros desconocida: quién es el editor, cuándo se concedió el consentimiento y quién lo hizo, y si su uso encaja con lo que dice hacer.
+El agente hace el trabajo del revisor concienzudo. Investiga al editor (sitio web, verificación de Microsoft, antigüedad del registro), traduce cada permiso a lenguaje llano y lo compara con lo que la aplicación dice hacer: si una herramienta de diagramas pide leer todo el correo, lo señala como desproporcionado. Busca si ya existe en el tenant una aplicación aprobada que cubra la misma necesidad y la sugiere como alternativa. Con todo eso redacta una recomendación razonada (aprobar, aprobar con permisos reducidos, rechazar) para que el revisor decida en un minuto. Nunca concede consentimiento por sí mismo.
 
 ### A2.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. En el centro de administración de Entra, ir a Enterprise applications, Consent and permissions, User consent settings, y limitar el consentimiento de usuarios a editores verificados y permisos de bajo impacto.
+2. En Admin consent settings, activar «Users can request admin consent», elegir los revisores (un grupo del equipo de identidad), activar notificaciones y recordatorios y fijar la caducidad de las solicitudes (por ejemplo, 30 días).
+3. Como alternativa por código: `Update-MgPolicyAdminConsentRequestPolicy` con `isEnabled`, `reviewers`, `notifyReviewers`, `remindersEnabled` y `requestDurationInDays`.
+4. Completar la plataforma base y conceder a la identidad administrada `ConsentRequest.Read.All` y `Application.Read.All` con `New-MgServicePrincipalAppRoleAssignment`.
+5. Crear en Teams el canal de revisión y un flujo de Teams Workflows «Publicar en un canal cuando se reciba una solicitud de webhook»; guardar la URL como variable cifrada de Automation.
+
+**Fase 2. Desarrollo del runbook**
+
+1. Crear el runbook `Get-SolicitudesConsentimiento` y conectar con `Connect-MgGraph -Identity`.
+2. Leer las solicitudes pendientes: `Get-MgIdentityGovernanceAppConsentRequest -Filter "userConsentRequests/any(u:u/status eq 'InProgress')" -All`.
+3. Para cada solicitud, leer `appId`, `appDisplayName`, `pendingScopes` y las solicitudes de usuario con `Get-MgIdentityGovernanceAppConsentRequestUserConsentRequest` (quién la pide y con qué justificación).
+4. Buscar la app en el tenant con `Get-MgServicePrincipal -Filter "appId eq '<appId>'"`; si no existe, leer sus datos públicos con `Invoke-MgGraphRequest` sobre `servicePrincipals(appId='<appId>')`.
+5. Anotar `verifiedPublisher`, `publisherName`, `appOwnerOrganizationId` y la URL de la página de inicio.
+6. Clasificar cada ámbito pedido según la lista de permisos de alto riesgo.
+7. Contar cuántos usuarios distintos han pedido la misma app.
+8. Construir una tarjeta adaptativa con: app, editor y si está verificado, permisos pedidos (resaltando los de alto riesgo), número de solicitantes, días de antigüedad y enlace a la solicitud en el portal.
+9. Publicarla en el canal con `Invoke-RestMethod -Method Post -Uri $webhook -Body $json -ContentType 'application/json'`.
+10. Guardar en una tabla el id de la solicitud y la fecha del aviso para recordar a los 3 días si sigue pendiente.
+
+**Fase 3. Pruebas y producción**
+
+1. Con un usuario de prueba, pedir acceso a una app de terceros que requiera consentimiento de administrador.
+2. Ejecutar el runbook y comprobar la tarjeta en Teams.
+3. Aprobar o rechazar desde el portal y comprobar que el siguiente ciclo ya no la muestra.
+4. Programar el runbook cada hora en horario laboral.
+
+**Fase 4. Capa de agente (opcional)**
+
+1. Pasar a Azure OpenAI los datos de la app y la justificación del usuario, y pedir una recomendación razonada: aprobar, aprobar con permisos reducidos o rechazar.
+2. Pedirle que busque en el inventario de apps del tenant alguna ya aprobada que cubra la misma necesidad.
+3. Añadir la recomendación a la tarjeta, dejando claro que la decisión es del revisor. El agente nunca concede el consentimiento.
+
+### A2.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: ConsentRequest.Read.All, Application.Read.All.
+- Configuración inicial: Policy.ReadWrite.ConsentManagement o rol Cloud Application Administrator.
+- Teams Workflows o Logic App (Consumption) para las tarjetas.
+- Licencia: Entra ID Free.
+
+### A2.5 Problema
+
+Cuando el consentimiento de usuario está restringido, como debe ser, cada aplicación nueva que un usuario quiere usar genera una solicitud para un administrador. Esas solicitudes se acumulan en el portal, el usuario espera días sin noticias y, cuando por fin alguien las mira, tiene que investigar cada aplicación desde cero. La tentación es aprobar deprisa para quitarse la cola de encima, que es justo lo que busca un ataque de consent phishing.
+
+### A2.6 Solución propuesta
+
+1. Activar el flujo de consentimiento de administrador con un grupo de revisores definido, si no lo está ya.
+2. Cada día, el runbook lista las solicitudes pendientes con la aplicación, los permisos pedidos y los usuarios solicitantes.
+3. Para cada aplicación recoge el editor, si es editor verificado, el dominio de publicación y si ya existe en otros tenants conocidos o en el propio.
+4. Clasifica los permisos por riesgo con la misma lista que la iniciativa 6.
+5. Envía a los revisores un resumen con una recomendación por solicitud y recuerda las que superan 3 días laborables.
+6. Informa al usuario solicitante del estado de su petición.
+
+### A2.7 Automatización frente a agentización
+
+Listar, recordar y notificar es automatización (nivel 2). La evaluación de cada aplicación es un trabajo de criterio que encaja en el nivel 3: el agente investiga al editor, compara los permisos pedidos con la función declarada de la aplicación y busca alternativas ya aprobadas. La decisión de conceder consentimiento queda siempre en manos de un revisor.
+
+### A2.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `ConsentRequest.Read.All` (aplicación) | Lectura de solicitudes de consentimiento | Construir la cola |
+| `Application.Read.All` (aplicación) | Datos de la aplicación y del editor | Investigar cada solicitud |
+| `Mail.Send` acotado | Mismo buzón remitente que la iniciativa 1 | Avisos y recordatorios |
+| Licencia de Entra ID | Free | El flujo de consentimiento de administrador está disponible en todas las ediciones |
+
+### A2.9 Riesgos
+
+- **Recomendaciones que se aprueban sin leer**. Mitigación: la recomendación incluye siempre los permisos en bruto y el revisor debe justificar la aprobación.
+- **Editor verificado no equivale a seguro**. Mitigación: el criterio pesa los permisos solicitados por encima de la verificación.
+- **Cola desbordada al principio** si hay solicitudes antiguas. Mitigación: limpieza inicial y caducidad de solicitudes configurada.
+
+### A2.10 Valor
+
+- Usuarios atendidos en días en lugar de semanas, sin abrir la puerta a aplicaciones peligrosas.
+- Defensa directa contra el consent phishing.
+- Menos aplicaciones duplicadas en el tenant.
+
+## A3. Iniciativa: Higiene de configuración de app registrations (n.º 3 del catálogo)
+
+Una revisión semanal compara la configuración de cada app registration con una lista de buenas prácticas y envía a cada owner los fallos de su aplicación, ordenados por riesgo y con el cambio exacto que debe hacer.
+
+### A3.1 Qué hace y para qué sirve
+
+Cada semana se revisa la configuración de todas las app registrations contra una lista de buenas prácticas: direcciones de redirección inseguras (http sin cifrar, comodines, dominios que la empresa ya no controla), el flujo implícito activado sin necesidad, aplicaciones multiinquilino que deberían ser de un solo inquilino, secretos en lugar de certificados y secretos con caducidades de varios años. Cada hallazgo se envía al owner con la explicación y el cambio recomendado. Sirve para cerrar fallos de configuración que permiten robar tokens o suplantar aplicaciones, y que hoy solo aparecen en una auditoría o, peor, en un incidente.
+
+### A3.2 Cómo se podría agentizar
+
+El agente explica cada hallazgo en el contexto de esa aplicación concreta, que es lo que el owner necesita para actuar. Por ejemplo, comprueba si el dominio de una dirección de redirección sigue resolviendo a un servicio de la empresa o está libre para que lo registre un tercero, y explica el riesgo de toma de control. Propone el cambio exacto (quitar la URI, desactivar el flujo implícito, sustituir el secreto por un certificado) e incluso redacta los pasos de migración para el equipo de desarrollo. También prioriza: no es lo mismo un fallo en una app con acceso a todo el correo que en una app de pruebas sin permisos.
+
+### A3.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. Completar la plataforma base y conceder a la identidad administrada `Application.Read.All`.
+2. Redactar la lista de reglas de higiene con el equipo de desarrollo y guardarla como JSON en la Storage Account, con gravedad por regla.
+3. Reglas mínimas: redirect URIs con `http://` fuera de `localhost`; redirect URIs con comodín; dominios de redirect que ya no resuelven; flujo implícito activo; app multitenant sin justificación; secretos con vigencia superior a 180 días; app con secretos en lugar de certificados; app sin owner; service principal con `appRoleAssignmentRequired` en false y permisos sensibles.
+
+**Fase 2. Desarrollo del runbook**
+
+1. Crear el runbook `Test-HigieneAppRegistrations` y conectar con `Connect-MgGraph -Identity`.
+2. Leer las apps: `Get-MgApplication -All -Property id,appId,displayName,signInAudience,web,spa,publicClient,passwordCredentials,keyCredentials,requiredResourceAccess`.
+3. Reunir todas las redirect URIs de `web.redirectUris`, `spa.redirectUris` y `publicClient.redirectUris`.
+4. Para cada URI, comprobar el esquema y si contiene comodines.
+5. Extraer el dominio de cada URI y comprobar si resuelve con `Resolve-DnsName -Name <dominio> -ErrorAction SilentlyContinue`; los que no resuelven son candidatos a toma de subdominio.
+6. Para los dominios que resuelven, comprobar si son de la empresa (lista de dominios propios y de proveedores de nube aprobados).
+7. Comprobar `web.implicitGrantSettings.enableAccessTokenIssuance` y `enableIdTokenIssuance`.
+8. Comprobar `signInAudience`; marcar `AzureADMultipleOrgs` y `AzureADandPersonalMicrosoftAccount` si la app no está en la lista de multitenant aprobadas.
+9. Para cada secreto, calcular la vigencia (`endDateTime - startDateTime`) y marcar las superiores a 180 días.
+10. Leer el service principal de cada app y su `appRoleAssignmentRequired`.
+11. Obtener owners con `Get-MgApplicationOwner`.
+12. Generar un informe por owner con cada hallazgo, su gravedad y la corrección exacta (por ejemplo, «quitar la URI http://app.antigua.empresa.com/callback»).
+13. Guardar el informe completo en blob y enviar a cada owner el suyo.
+
+**Fase 3. Prevención**
+
+1. Con licencia de Workload ID Premium, definir la política de gestión de apps del tenant con `Update-MgPolicyDefaultAppManagementPolicy`: vigencia máxima de secretos (por ejemplo, 180 días) o prohibición de secretos en apps nuevas.
+2. Probar la política primero en apps nuevas (`restrictForAppsCreatedAfterDateTime`) y extenderla después.
+3. Restringir quién puede registrar apps: en Entra, User settings, «Users can register applications» en No, y delegar el rol Application Developer a quien lo necesite.
+
+**Fase 4. Pruebas y producción**
+
+1. Crear una app de prueba con una redirect URI http, otra con comodín y el flujo implícito activo, y comprobar que el informe las detecta.
+2. Programar el runbook semanalmente.
+3. Seguir la evolución del número de hallazgos por gravedad.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Pasar cada hallazgo con el contexto de la app (permisos, uso) a Azure OpenAI para que explique el riesgo concreto y los pasos de corrección.
+2. Pedirle que priorice según los permisos de la app: un fallo en una app con acceso al correo va antes que uno en una app de pruebas.
+
+### A3.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Application.Read.All.
+- Storage Account para informes.
+- Mail.Send limitado a un buzón compartido con RBAC for Applications de Exchange Online (New-ManagementScope + New-ManagementRoleAssignment -Role "Application Mail.Send").
+- Licencia: Free para el informe; Microsoft Entra Workload ID Premium para aplicar las políticas de gestión de apps.
+
+### A3.5 Problema
+
+Las app registrations se crean con prisa y se configuran para que funcionen, no para que sean seguras: direcciones de redirección con http o comodines, el flujo implícito activado por si acaso, aplicaciones multiinquilino que solo usa la empresa, secretos con caducidad de dos años. Algunos de estos fallos permiten robar tokens o suplantar la aplicación, y casi nadie los revisa después de la puesta en marcha.
+
+### A3.6 Solución propuesta
+
+1. Definir la lista de comprobaciones: URI de redirección inseguras, dominios de redirección que ya no controla la empresa, flujo implícito activo, audiencia multiinquilino injustificada, secretos en lugar de certificados, caducidades superiores a 12 meses y apps sin owner.
+2. Cada semana, el runbook evalúa todas las app registrations contra esa lista.
+3. Para las URI de redirección, comprueba además si el dominio sigue resolviendo a un servicio de la empresa.
+4. Pondera cada fallo según los permisos de la aplicación: el mismo fallo es más grave en una app con acceso al correo.
+5. Envía a cada owner sus hallazgos con la explicación y el cambio recomendado, y un resumen al equipo de identidad.
+6. Mide la evolución semanal del número de fallos para mostrar el progreso.
+
+### A3.7 Automatización frente a agentización
+
+Las comprobaciones son reglas deterministas (nivel 1 y 2). El agente aporta contexto y priorización (nivel 3): explica por qué un fallo concreto es peligroso en esa aplicación, comprueba si un dominio abandonado puede registrarlo un tercero y redacta los pasos de corrección para el equipo de desarrollo, incluida la migración de secreto a certificado.
+
+### A3.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `Application.Read.All` (aplicación) | Configuración completa de apps y owners | Evaluar la configuración |
+| Resolución DNS desde el runbook | Sin permisos especiales | Detectar dominios abandonados |
+| `Mail.Send` acotado | Mismo buzón remitente | Avisar a los owners |
+| Licencia de Entra ID | Free | Toda la configuración es visible en cualquier edición |
+
+### A3.9 Riesgos
+
+- **Romper una aplicación al corregir** una URI que sí se usaba. Mitigación: la corrección la hace el owner, que conoce la aplicación, nunca el runbook.
+- **Falsos positivos** en aplicaciones legítimamente multiinquilino. Mitigación: lista de excepciones justificadas.
+- **Owners sin conocimientos técnicos**. Mitigación: instrucciones paso a paso y canal de dudas con el equipo de identidad.
+
+### A3.10 Valor
+
+- Cierre de vulnerabilidades de configuración antes de que las encuentre un atacante o un auditor.
+- Un estándar de configuración que se aplica de forma continua, no solo al crear la aplicación.
+- Menos secretos de larga duración, lo que refuerza la iniciativa 1.
+
+## A4. Iniciativa: Certificados de firma SAML de las enterprise apps (n.º 4 del catálogo)
+
+Vigila la caducidad de los certificados con los que Entra firma los tokens SAML de cada aplicación empresarial y coordina su renovación con el proveedor antes de que el inicio de sesión deje de funcionar.
+
+### A4.1 Qué hace y para qué sirve
+
+Cada aplicación con inicio de sesión único SAML tiene un certificado de firma de tokens, normalmente de tres años, que Entra usa para firmar las aserciones. Cuando caduca, la aplicación rechaza el token y nadie puede entrar. A diferencia de los secretos de la iniciativa A1, aquí la renovación no termina en Entra: hay que generar el certificado nuevo, enviarlo al proveedor o al equipo de la aplicación, que lo cargue, y solo entonces activarlo. Esta iniciativa detecta los certificados que caducan, genera el nuevo con antelación, avisa al responsable con los metadatos actualizados y sigue el proceso hasta que el certificado nuevo está activo. Sirve para evitar caídas de aplicaciones de negocio (nómina, CRM, viajes) por un certificado olvidado.
+
+### A4.2 Cómo se podría agentizar
+
+El agente prepara para cada aplicación el mensaje al proveedor con la URL de metadatos y las instrucciones de su producto, porque cada SaaS tiene su propio procedimiento. Lleva el seguimiento de la conversación, detecta cuándo el proveedor confirma la carga y propone el momento de activar el certificado nuevo. La activación la confirma una persona.
+
+### A4.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Application.Read.All para el inventario y, solo para el runbook de renovación, Application.ReadWrite.All.
+3. Crear en la Storage Account la tabla `CertificadosSaml` para guardar estado y avisos.
+
+**Fase 2. Inventario semanal**
+
+1. Runbook `Get-SamlCerts`: `Get-MgServicePrincipal -All -Filter "preferredSingleSignOnMode eq 'saml'" -Property id,displayName,appId,keyCredentials,preferredTokenSigningKeyThumbprint,notificationEmailAddresses`.
+2. Para cada aplicación, quedarse con las `keyCredentials` de uso `Sign` y leer `endDateTime`.
+3. Marcar el certificado activo (el que coincide con `preferredTokenSigningKeyThumbprint`) y calcular los días hasta su caducidad.
+4. Leer los owners (`Get-MgServicePrincipalOwner`) y las direcciones de notificación; si no hay ninguna, marcar la aplicación como huérfana para la iniciativa A5.
+
+**Fase 3. Generar el certificado nuevo con antelación**
+
+1. A 60 días de la caducidad, crear el certificado nuevo inactivo: `Add-MgServicePrincipalTokenSigningCertificate -ServicePrincipalId {id} -EndDateTime (Get-Date).AddYears(3)`.
+2. Comprobar que el certificado anterior sigue siendo el activo: el nuevo no se usa hasta que se cambie la huella preferida.
+3. Guardar en la tabla la huella nueva y el estado `Generado`.
+
+**Fase 4. Aviso y coordinación**
+
+1. Enviar al responsable, desde el buzón de la plataforma, la URL de metadatos de federación de la aplicación y el certificado nuevo en Base64.
+2. Recordatorios a 30, 15 y 7 días si no hay confirmación de que el proveedor lo ha cargado.
+3. Si la aplicación admite varios certificados a la vez, pedir que carguen el nuevo sin quitar el antiguo.
+
+**Fase 5. Activación con aprobación**
+
+1. Cuando el responsable confirma, enviar una tarjeta de aprobación a Teams.
+2. Al aprobar: `Update-MgServicePrincipal -ServicePrincipalId {id} -PreferredTokenSigningKeyThumbprint {huellaNueva}`.
+3. Pedir al responsable una prueba de inicio de sesión y, si falla, volver a la huella anterior.
+4. Registrar el cambio y cerrar el caso en la tabla.
+
+**Fase 6. Capa de agente**
+
+1. El agente redacta el mensaje al proveedor adaptado a su producto y lleva el hilo de la conversación.
+2. Propone la fecha de activación; la activación siempre la aprueba una persona.
+
+### A4.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Application.Read.All; Application.ReadWrite.All solo para generar y activar certificados.
+- Mail.Send limitado al buzón de la plataforma.
+- Storage Account (Table).
+- Licencia: Free.
+
+### A4.5 Problema
+
+Los certificados de firma SAML duran años, así que nadie recuerda cuándo caducan. Entra envía avisos a una dirección de notificación que suele ser la de quien configuró la aplicación, que a menudo ya no está. El resultado es una caída de una aplicación de negocio un lunes por la mañana y una renovación urgente con un proveedor que tarda días en responder.
+
+### A4.6 Solución propuesta
+
+1. Inventariar cada semana todas las aplicaciones SAML y la fecha de caducidad de su certificado activo.
+2. Generar el certificado nuevo con 60 días de antelación, sin activarlo.
+3. Avisar al responsable con los metadatos y el certificado nuevo, y recordar hasta que confirme.
+4. Activar el certificado nuevo con aprobación y comprobar el inicio de sesión.
+5. Corregir las direcciones de notificación vacías u obsoletas.
+
+### A4.7 Automatización frente a agentización
+
+El inventario, la generación del certificado y los avisos son automatización pura (nivel 2). El agente aporta en la coordinación con el proveedor (nivel 3): redacta el mensaje adecuado para cada producto y sigue la respuesta. La activación es una acción con aprobación humana.
+
+### A4.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Application.Read.All | Lectura de service principals y certificados | Inventario |
+| Graph Application.ReadWrite.All | Solo en la identidad del runbook de renovación | Generar y activar certificados |
+| Mail.Send acotado | Buzón de la plataforma con RBAC for Applications | Avisos |
+| Licencias | Entra ID Free | El SSO SAML está incluido |
+
+### A4.9 Riesgos
+
+- **Activar el certificado antes de que el proveedor lo cargue**: corta el acceso. Mitigación: activación solo tras confirmación y con vuelta atrás preparada.
+- **Permiso de escritura amplio**. Application.ReadWrite.All permite modificar cualquier aplicación. Mitigación: identidad separada, registro y alerta de cada cambio.
+- **Proveedores lentos**. Mitigación: empezar a 60 días y escalar al responsable de negocio.
+
+### A4.10 Valor
+
+- Cero caídas de aplicaciones por certificados SAML caducados.
+- Renovaciones planificadas en lugar de urgentes.
+- Inventario fiable de las aplicaciones federadas y sus responsables.
+
+## A5. Iniciativa: Aplicaciones y service principals sin owner (n.º 5 del catálogo)
+
+Detecta las aplicaciones y service principals que no tienen owner o cuyo owner ya no está en la empresa, y propone y asigna un responsable real.
+
+### A5.1 Qué hace y para qué sirve
+
+Muchas iniciativas del catálogo dependen de saber a quién avisar: caducidades, permisos excesivos, consentimientos. Pero buena parte de las aplicaciones registradas no tienen owner, o lo tienen deshabilitado porque la persona se fue. Esta iniciativa localiza esas aplicaciones, busca pistas de quién es el responsable real (quién la creó, quién la usa, qué grupo tiene acceso, a qué departamento pertenece) y propone un owner que lo confirma antes de asignarlo. Sirve para que el resto de avisos lleguen a alguien y para que cada aplicación tenga una persona que responda por ella.
+
+### A5.2 Cómo se podría agentizar
+
+Es una tarea de investigación ideal para un agente: cruza registros de auditoría, inicios de sesión, asignaciones de usuarios y grupos y el directorio para deducir el responsable probable, y explica en qué se basa. Después pregunta a esa persona si acepta la responsabilidad. Si la rechaza, prueba con el siguiente candidato o con el responsable del departamento.
+
+### A5.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada Application.Read.All, AuditLog.Read.All, User.Read.All y Directory.Read.All.
+3. Crear la tabla `PropuestasOwner` en la Storage Account.
+
+**Fase 2. Inventario de huérfanas**
+
+1. Runbook `Get-OrphanApps`: `Get-MgApplication -All` y, para cada una, `Get-MgApplicationOwner`.
+2. Hacer lo mismo con los service principals de tipo aplicación del propio tenant (`Get-MgServicePrincipal -All -Filter "servicePrincipalType eq 'Application'"` y `Get-MgServicePrincipalOwner`).
+3. Marcar como huérfanas las que no tienen owner y las que solo tienen owners deshabilitados (`accountEnabled` false) o eliminados.
+4. Excluir las aplicaciones de Microsoft y las de proveedores externos, que se gestionan de otra forma.
+
+**Fase 3. Búsqueda de candidatos**
+
+1. Creador: buscar en Log Analytics el evento `Add application` y leer `InitiatedBy` (los registros de auditoría tienen retención limitada, por eso conviene haberlos enviado a Log Analytics).
+2. Usuarios: `Get-MgServicePrincipalAppRoleAssignedTo` para ver qué grupos y usuarios tienen acceso, y SigninLogs para ver quién la usa más.
+3. Contexto: departamento y responsable de los candidatos (`Get-MgUser -Property department,manager`).
+4. Puntuar a cada candidato y quedarse con los tres mejores.
+
+**Fase 4. Confirmación y asignación**
+
+1. Enviar al candidato principal un correo o tarjeta de Teams con la aplicación, el motivo de la propuesta y dos botones: acepto o no soy yo.
+2. Si acepta, añadirlo con `New-MgApplicationOwnerByRef` (identidad con Application.ReadWrite.All) y registrar el cambio.
+3. Si no acepta o no responde en 10 días, pasar al siguiente candidato y, al final, al responsable del departamento.
+4. Las aplicaciones sin responsable tras todo el proceso pasan a la lista de candidatas a retirada de la iniciativa A6.
+
+**Fase 5. Prevención**
+
+1. Exigir al menos dos owners por aplicación en el procedimiento de alta.
+2. Incluir en la iniciativa B6 (bajas) la reasignación de las aplicaciones de la persona que se va.
+
+**Fase 6. Capa de agente**
+
+1. El agente hace la investigación de candidatos y explica la evidencia de cada uno.
+2. La asignación solo se hace cuando la persona acepta.
+
+### A5.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: Application.Read.All, AuditLog.Read.All, User.Read.All, Directory.Read.All; Application.ReadWrite.All solo para asignar.
+- Log Analytics con los registros de auditoría y de inicios de sesión (exige P1 para exportarlos; sin él, solo 7 días de auditoría en la API).
+- Licencia: Free para el inventario; P1 recomendado.
+
+### A5.5 Problema
+
+Sin owner, nadie recibe los avisos de caducidad, nadie justifica los permisos y nadie decide si la aplicación se puede retirar. Hoy averiguar quién es el responsable de una aplicación exige revisar registros a mano y preguntar por correo a medio departamento.
+
+### A5.6 Solución propuesta
+
+1. Inventariar cada mes las aplicaciones y service principals sin owner o con owners inactivos.
+2. Buscar candidatos por creación, uso y acceso.
+3. Pedir confirmación al candidato antes de asignarlo.
+4. Escalar al responsable del departamento si nadie acepta.
+5. Llevar las que siguen huérfanas a la revisión de retirada.
+
+### A5.7 Automatización frente a agentización
+
+El inventario es automatización (nivel 1). La búsqueda del responsable es claramente agentizable (nivel 3): exige combinar varias fuentes e interpretar. La asignación se hace solo con la aceptación de la persona.
+
+### A5.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones, owners y asignaciones | Inventario |
+| Graph AuditLog.Read.All | Registros de auditoría e inicios de sesión | Buscar candidatos |
+| Graph Application.ReadWrite.All | Solo en la identidad de asignación | Añadir owner |
+| Licencias | Free; P1 para conservar registros | Historia de creación y uso |
+
+### A5.9 Riesgos
+
+- **Asignar a la persona equivocada**. Mitigación: siempre con su aceptación.
+- **Owner como vía de escalada**: un owner puede añadir credenciales a la aplicación. Mitigación: no asignar owners a aplicaciones con permisos de nivel 0 sin revisión de seguridad (iniciativa D4).
+- **Registros insuficientes**. Mitigación: enviar los registros a Log Analytics desde el primer día.
+
+### A5.10 Valor
+
+- Cada aplicación con una persona responsable.
+- Los avisos del resto de iniciativas llegan a alguien.
+- Base para retirar las aplicaciones que nadie reclama.
+
+## A6. Iniciativa: Permisos excesivos y apps sin uso (n.º 6 del catálogo)
+
+Un informe mensual identifica las aplicaciones con permisos de Graph peligrosos, los consentimientos amplios concedidos por usuarios y las apps que nadie usa desde hace 90 días, y pide a cada owner que justifique o retire.
+
+### A6.1 Qué hace y para qué sirve
+
+Cada mes se recorren todas las aplicaciones del tenant con sus permisos de Graph, tanto los de aplicación como los delegados que hayan concedido los usuarios, y se cruzan con su última actividad. Se clasifican en cuatro grupos: con permisos de alto riesgo y en uso, con permisos de alto riesgo y sin uso, sin uso en general, y sin owner. Cada owner recibe su lista y debe justificar o retirar; las apps sin uso ni justificación se deshabilitan, sin borrarlas, para poder volver atrás. Sirve para cerrar una de las vías de ataque más explotadas en Microsoft 365: aplicaciones olvidadas con permisos como leer todo el correo o escribir en el directorio.
+
+### A6.2 Cómo se podría agentizar
+
+El agente traduce los permisos técnicos a riesgos que el owner entiende. En lugar de «la app tiene Mail.ReadWrite», explica «esta aplicación puede leer, modificar y borrar el correo de cualquier persona de la empresa sin que nadie inicie sesión». Después propone una alternativa más acotada, como Sites.Selected en lugar de acceso a todos los sitios de SharePoint, o RBAC for Applications para limitar el correo a un buzón. También puede investigar una app de terceros desconocida: quién es el editor, cuándo se concedió el consentimiento y quién lo hizo, y si su uso encaja con lo que dice hacer.
+
+### A6.3 Pasos para hacerlo realidad
 
 **Fase 1. Preparación**
 
@@ -173,7 +557,7 @@ El agente traduce los permisos técnicos a riesgos que el owner entiende. En lug
 2. Pedir también una alternativa más acotada (por ejemplo, `Sites.Selected` o RBAC for Applications) e incluirla en el correo al owner.
 3. Para apps de terceros desconocidas, pedir al agente un resumen del editor, la fecha del consentimiento y quién lo dio, leyendo los AuditLogs.
 
-### A2.4 Qué se necesita
+### A6.4 Qué se necesita
 
 - Automation Account (PowerShell 7.4) con identidad administrada de sistema.
 - Graph lectura: Application.Read.All, DelegatedPermissionGrant.Read.All, AuditLog.Read.All.
@@ -182,11 +566,11 @@ El agente traduce los permisos técnicos a riesgos que el owner entiende. En lug
 - Mail.Send limitado a un buzón compartido con RBAC for Applications de Exchange Online (New-ManagementScope + New-ManagementRoleAssignment -Role "Application Mail.Send").
 - Licencia: P1 (informes de actividad de service principals). Opcional: app governance de Defender for Cloud Apps.
 
-### A2.5 Problema
+### A6.5 Problema
 
 Con los años, el tenant acumula cientos de aplicaciones: integraciones de proyectos cerrados, pruebas de concepto y apps de terceros a las que un usuario dio consentimiento. Algunas tienen permisos como `Directory.ReadWrite.All` o `Mail.ReadWrite` sobre toda la organización. Nadie revisa si siguen haciendo falta, y una app olvidada con permisos amplios es una vía de ataque muy apreciada.
 
-### A2.6 Solución propuesta
+### A6.6 Solución propuesta
 
 1. Mantener una lista de permisos de alto riesgo (escritura en directorio, correo, archivos, roles).
 2. Cada mes, el runbook recorre los service principals y sus permisos de aplicación y delegados.
@@ -195,11 +579,11 @@ Con los años, el tenant acumula cientos de aplicaciones: integraciones de proye
 5. Envía a cada owner su lista con dos opciones: justificar o retirar. Las apps sin owner van al equipo de identidad.
 6. Las apps sin uso ni justificación se deshabilitan (no se borran) tras un plazo, de modo que la marcha atrás es inmediata.
 
-### A2.7 Automatización frente a agentización
+### A6.7 Automatización frente a agentización
 
 Inventariar y clasificar es automatización (nivel 1). El agente aporta en el nivel 3: lee la descripción de cada permiso, explica al owner en lenguaje llano qué podría hacer un atacante con él y sugiere un permiso más acotado (por ejemplo, `Sites.Selected` en lugar de `Sites.ReadWrite.All`). Microsoft ha anunciado agentes de Entra para priorizar apps de riesgo y contactar con sus owners, que conviene evaluar.
 
-### A2.8 Permisos y licencias
+### A6.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -209,224 +593,31 @@ Inventariar y clasificar es automatización (nivel 1). El agente aporta en el ni
 | `Application.ReadWrite.OwnedBy` o rol acotado | Solo en la identidad que deshabilita, separada | Deshabilitar apps aprobadas para retirada |
 | Licencia de Entra ID | P1 para la actividad de inicio de sesión | Sin ella solo hay inventario de permisos |
 
-### A2.9 Riesgos
+### A6.9 Riesgos
 
 - **Deshabilitar una app crítica poco usada**, como un proceso de cierre anual. Mitigación: deshabilitar en lugar de borrar y avisar con antelación.
 - **Lista de alto riesgo incompleta**. Mitigación: revisarla cada trimestre con el equipo de seguridad.
 - **Consentimiento de usuarios abierto**: el problema se regenera. Mitigación: restringir el consentimiento de usuario y activar el flujo de aprobación de administrador.
 
-### A2.10 Valor
+### A6.10 Valor
 
 - Reducción de una de las vías de ataque más explotadas en tenants de Microsoft 365.
 - Inventario de permisos listo para auditorías.
 - Complementa la iniciativa 1: menos apps significa menos credenciales que vigilar.
 
-## A3. Iniciativa: Solicitudes de consentimiento de administrador (n.º 11 del catálogo)
-
-Un proceso diario reúne las solicitudes de consentimiento de administrador pendientes, investiga cada aplicación y envía a los revisores una recomendación razonada, con recordatorios para las que se eternizan.
-
-### A3.1 Qué hace y para qué sirve
-
-Cuando un usuario intenta usar una aplicación que pide permisos que él no puede conceder, Entra genera una solicitud de consentimiento de administrador. Hoy esas solicitudes se acumulan en el portal hasta que alguien las mira. La iniciativa revisa cada día las solicitudes pendientes, reúne la información de cada aplicación (editor, si está verificado, permisos solicitados, cuántos usuarios la piden) y envía a los revisores un resumen con una recomendación. Las que llevan más de unos días sin respuesta se recuerdan, y las que caducan se notifican al usuario. Sirve para que los usuarios no esperen semanas por una herramienta legítima y, a la vez, para que nadie apruebe a ciegas una aplicación con permisos peligrosos.
-
-### A3.2 Cómo se podría agentizar
-
-El agente hace el trabajo del revisor concienzudo. Investiga al editor (sitio web, verificación de Microsoft, antigüedad del registro), traduce cada permiso a lenguaje llano y lo compara con lo que la aplicación dice hacer: si una herramienta de diagramas pide leer todo el correo, lo señala como desproporcionado. Busca si ya existe en el tenant una aplicación aprobada que cubra la misma necesidad y la sugiere como alternativa. Con todo eso redacta una recomendación razonada (aprobar, aprobar con permisos reducidos, rechazar) para que el revisor decida en un minuto. Nunca concede consentimiento por sí mismo.
-
-### A3.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. En el centro de administración de Entra, ir a Enterprise applications, Consent and permissions, User consent settings, y limitar el consentimiento de usuarios a editores verificados y permisos de bajo impacto.
-2. En Admin consent settings, activar «Users can request admin consent», elegir los revisores (un grupo del equipo de identidad), activar notificaciones y recordatorios y fijar la caducidad de las solicitudes (por ejemplo, 30 días).
-3. Como alternativa por código: `Update-MgPolicyAdminConsentRequestPolicy` con `isEnabled`, `reviewers`, `notifyReviewers`, `remindersEnabled` y `requestDurationInDays`.
-4. Completar la plataforma base y conceder a la identidad administrada `ConsentRequest.Read.All` y `Application.Read.All` con `New-MgServicePrincipalAppRoleAssignment`.
-5. Crear en Teams el canal de revisión y un flujo de Teams Workflows «Publicar en un canal cuando se reciba una solicitud de webhook»; guardar la URL como variable cifrada de Automation.
-
-**Fase 2. Desarrollo del runbook**
-
-1. Crear el runbook `Get-SolicitudesConsentimiento` y conectar con `Connect-MgGraph -Identity`.
-2. Leer las solicitudes pendientes: `Get-MgIdentityGovernanceAppConsentRequest -Filter "userConsentRequests/any(u:u/status eq 'InProgress')" -All`.
-3. Para cada solicitud, leer `appId`, `appDisplayName`, `pendingScopes` y las solicitudes de usuario con `Get-MgIdentityGovernanceAppConsentRequestUserConsentRequest` (quién la pide y con qué justificación).
-4. Buscar la app en el tenant con `Get-MgServicePrincipal -Filter "appId eq '<appId>'"`; si no existe, leer sus datos públicos con `Invoke-MgGraphRequest` sobre `servicePrincipals(appId='<appId>')`.
-5. Anotar `verifiedPublisher`, `publisherName`, `appOwnerOrganizationId` y la URL de la página de inicio.
-6. Clasificar cada ámbito pedido según la lista de permisos de alto riesgo.
-7. Contar cuántos usuarios distintos han pedido la misma app.
-8. Construir una tarjeta adaptativa con: app, editor y si está verificado, permisos pedidos (resaltando los de alto riesgo), número de solicitantes, días de antigüedad y enlace a la solicitud en el portal.
-9. Publicarla en el canal con `Invoke-RestMethod -Method Post -Uri $webhook -Body $json -ContentType 'application/json'`.
-10. Guardar en una tabla el id de la solicitud y la fecha del aviso para recordar a los 3 días si sigue pendiente.
-
-**Fase 3. Pruebas y producción**
-
-1. Con un usuario de prueba, pedir acceso a una app de terceros que requiera consentimiento de administrador.
-2. Ejecutar el runbook y comprobar la tarjeta en Teams.
-3. Aprobar o rechazar desde el portal y comprobar que el siguiente ciclo ya no la muestra.
-4. Programar el runbook cada hora en horario laboral.
-
-**Fase 4. Capa de agente (opcional)**
-
-1. Pasar a Azure OpenAI los datos de la app y la justificación del usuario, y pedir una recomendación razonada: aprobar, aprobar con permisos reducidos o rechazar.
-2. Pedirle que busque en el inventario de apps del tenant alguna ya aprobada que cubra la misma necesidad.
-3. Añadir la recomendación a la tarjeta, dejando claro que la decisión es del revisor. El agente nunca concede el consentimiento.
-
-### A3.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: ConsentRequest.Read.All, Application.Read.All.
-- Configuración inicial: Policy.ReadWrite.ConsentManagement o rol Cloud Application Administrator.
-- Teams Workflows o Logic App (Consumption) para las tarjetas.
-- Licencia: Entra ID Free.
-
-### A3.5 Problema
-
-Cuando el consentimiento de usuario está restringido, como debe ser, cada aplicación nueva que un usuario quiere usar genera una solicitud para un administrador. Esas solicitudes se acumulan en el portal, el usuario espera días sin noticias y, cuando por fin alguien las mira, tiene que investigar cada aplicación desde cero. La tentación es aprobar deprisa para quitarse la cola de encima, que es justo lo que busca un ataque de consent phishing.
-
-### A3.6 Solución propuesta
-
-1. Activar el flujo de consentimiento de administrador con un grupo de revisores definido, si no lo está ya.
-2. Cada día, el runbook lista las solicitudes pendientes con la aplicación, los permisos pedidos y los usuarios solicitantes.
-3. Para cada aplicación recoge el editor, si es editor verificado, el dominio de publicación y si ya existe en otros tenants conocidos o en el propio.
-4. Clasifica los permisos por riesgo con la misma lista que la iniciativa 5.
-5. Envía a los revisores un resumen con una recomendación por solicitud y recuerda las que superan 3 días laborables.
-6. Informa al usuario solicitante del estado de su petición.
-
-### A3.7 Automatización frente a agentización
-
-Listar, recordar y notificar es automatización (nivel 2). La evaluación de cada aplicación es un trabajo de criterio que encaja en el nivel 3: el agente investiga al editor, compara los permisos pedidos con la función declarada de la aplicación y busca alternativas ya aprobadas. La decisión de conceder consentimiento queda siempre en manos de un revisor.
-
-### A3.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `ConsentRequest.Read.All` (aplicación) | Lectura de solicitudes de consentimiento | Construir la cola |
-| `Application.Read.All` (aplicación) | Datos de la aplicación y del editor | Investigar cada solicitud |
-| `Mail.Send` acotado | Mismo buzón remitente que la iniciativa 1 | Avisos y recordatorios |
-| Licencia de Entra ID | Free | El flujo de consentimiento de administrador está disponible en todas las ediciones |
-
-### A3.9 Riesgos
-
-- **Recomendaciones que se aprueban sin leer**. Mitigación: la recomendación incluye siempre los permisos en bruto y el revisor debe justificar la aprobación.
-- **Editor verificado no equivale a seguro**. Mitigación: el criterio pesa los permisos solicitados por encima de la verificación.
-- **Cola desbordada al principio** si hay solicitudes antiguas. Mitigación: limpieza inicial y caducidad de solicitudes configurada.
-
-### A3.10 Valor
-
-- Usuarios atendidos en días en lugar de semanas, sin abrir la puerta a aplicaciones peligrosas.
-- Defensa directa contra el consent phishing.
-- Menos aplicaciones duplicadas en el tenant.
-
-## A4. Iniciativa: Higiene de configuración de app registrations (n.º 12 del catálogo)
-
-Una revisión semanal compara la configuración de cada app registration con una lista de buenas prácticas y envía a cada owner los fallos de su aplicación, ordenados por riesgo y con el cambio exacto que debe hacer.
-
-### A4.1 Qué hace y para qué sirve
-
-Cada semana se revisa la configuración de todas las app registrations contra una lista de buenas prácticas: direcciones de redirección inseguras (http sin cifrar, comodines, dominios que la empresa ya no controla), el flujo implícito activado sin necesidad, aplicaciones multiinquilino que deberían ser de un solo inquilino, secretos en lugar de certificados y secretos con caducidades de varios años. Cada hallazgo se envía al owner con la explicación y el cambio recomendado. Sirve para cerrar fallos de configuración que permiten robar tokens o suplantar aplicaciones, y que hoy solo aparecen en una auditoría o, peor, en un incidente.
-
-### A4.2 Cómo se podría agentizar
-
-El agente explica cada hallazgo en el contexto de esa aplicación concreta, que es lo que el owner necesita para actuar. Por ejemplo, comprueba si el dominio de una dirección de redirección sigue resolviendo a un servicio de la empresa o está libre para que lo registre un tercero, y explica el riesgo de toma de control. Propone el cambio exacto (quitar la URI, desactivar el flujo implícito, sustituir el secreto por un certificado) e incluso redacta los pasos de migración para el equipo de desarrollo. También prioriza: no es lo mismo un fallo en una app con acceso a todo el correo que en una app de pruebas sin permisos.
-
-### A4.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. Completar la plataforma base y conceder a la identidad administrada `Application.Read.All`.
-2. Redactar la lista de reglas de higiene con el equipo de desarrollo y guardarla como JSON en la Storage Account, con gravedad por regla.
-3. Reglas mínimas: redirect URIs con `http://` fuera de `localhost`; redirect URIs con comodín; dominios de redirect que ya no resuelven; flujo implícito activo; app multitenant sin justificación; secretos con vigencia superior a 180 días; app con secretos en lugar de certificados; app sin owner; service principal con `appRoleAssignmentRequired` en false y permisos sensibles.
-
-**Fase 2. Desarrollo del runbook**
-
-1. Crear el runbook `Test-HigieneAppRegistrations` y conectar con `Connect-MgGraph -Identity`.
-2. Leer las apps: `Get-MgApplication -All -Property id,appId,displayName,signInAudience,web,spa,publicClient,passwordCredentials,keyCredentials,requiredResourceAccess`.
-3. Reunir todas las redirect URIs de `web.redirectUris`, `spa.redirectUris` y `publicClient.redirectUris`.
-4. Para cada URI, comprobar el esquema y si contiene comodines.
-5. Extraer el dominio de cada URI y comprobar si resuelve con `Resolve-DnsName -Name <dominio> -ErrorAction SilentlyContinue`; los que no resuelven son candidatos a toma de subdominio.
-6. Para los dominios que resuelven, comprobar si son de la empresa (lista de dominios propios y de proveedores de nube aprobados).
-7. Comprobar `web.implicitGrantSettings.enableAccessTokenIssuance` y `enableIdTokenIssuance`.
-8. Comprobar `signInAudience`; marcar `AzureADMultipleOrgs` y `AzureADandPersonalMicrosoftAccount` si la app no está en la lista de multitenant aprobadas.
-9. Para cada secreto, calcular la vigencia (`endDateTime - startDateTime`) y marcar las superiores a 180 días.
-10. Leer el service principal de cada app y su `appRoleAssignmentRequired`.
-11. Obtener owners con `Get-MgApplicationOwner`.
-12. Generar un informe por owner con cada hallazgo, su gravedad y la corrección exacta (por ejemplo, «quitar la URI http://app.antigua.empresa.com/callback»).
-13. Guardar el informe completo en blob y enviar a cada owner el suyo.
-
-**Fase 3. Prevención**
-
-1. Con licencia de Workload ID Premium, definir la política de gestión de apps del tenant con `Update-MgPolicyDefaultAppManagementPolicy`: vigencia máxima de secretos (por ejemplo, 180 días) o prohibición de secretos en apps nuevas.
-2. Probar la política primero en apps nuevas (`restrictForAppsCreatedAfterDateTime`) y extenderla después.
-3. Restringir quién puede registrar apps: en Entra, User settings, «Users can register applications» en No, y delegar el rol Application Developer a quien lo necesite.
-
-**Fase 4. Pruebas y producción**
-
-1. Crear una app de prueba con una redirect URI http, otra con comodín y el flujo implícito activo, y comprobar que el informe las detecta.
-2. Programar el runbook semanalmente.
-3. Seguir la evolución del número de hallazgos por gravedad.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Pasar cada hallazgo con el contexto de la app (permisos, uso) a Azure OpenAI para que explique el riesgo concreto y los pasos de corrección.
-2. Pedirle que priorice según los permisos de la app: un fallo en una app con acceso al correo va antes que uno en una app de pruebas.
-
-### A4.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Application.Read.All.
-- Storage Account para informes.
-- Mail.Send limitado a un buzón compartido con RBAC for Applications de Exchange Online (New-ManagementScope + New-ManagementRoleAssignment -Role "Application Mail.Send").
-- Licencia: Free para el informe; Microsoft Entra Workload ID Premium para aplicar las políticas de gestión de apps.
-
-### A4.5 Problema
-
-Las app registrations se crean con prisa y se configuran para que funcionen, no para que sean seguras: direcciones de redirección con http o comodines, el flujo implícito activado por si acaso, aplicaciones multiinquilino que solo usa la empresa, secretos con caducidad de dos años. Algunos de estos fallos permiten robar tokens o suplantar la aplicación, y casi nadie los revisa después de la puesta en marcha.
-
-### A4.6 Solución propuesta
-
-1. Definir la lista de comprobaciones: URI de redirección inseguras, dominios de redirección que ya no controla la empresa, flujo implícito activo, audiencia multiinquilino injustificada, secretos en lugar de certificados, caducidades superiores a 12 meses y apps sin owner.
-2. Cada semana, el runbook evalúa todas las app registrations contra esa lista.
-3. Para las URI de redirección, comprueba además si el dominio sigue resolviendo a un servicio de la empresa.
-4. Pondera cada fallo según los permisos de la aplicación: el mismo fallo es más grave en una app con acceso al correo.
-5. Envía a cada owner sus hallazgos con la explicación y el cambio recomendado, y un resumen al equipo de identidad.
-6. Mide la evolución semanal del número de fallos para mostrar el progreso.
-
-### A4.7 Automatización frente a agentización
-
-Las comprobaciones son reglas deterministas (nivel 1 y 2). El agente aporta contexto y priorización (nivel 3): explica por qué un fallo concreto es peligroso en esa aplicación, comprueba si un dominio abandonado puede registrarlo un tercero y redacta los pasos de corrección para el equipo de desarrollo, incluida la migración de secreto a certificado.
-
-### A4.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `Application.Read.All` (aplicación) | Configuración completa de apps y owners | Evaluar la configuración |
-| Resolución DNS desde el runbook | Sin permisos especiales | Detectar dominios abandonados |
-| `Mail.Send` acotado | Mismo buzón remitente | Avisar a los owners |
-| Licencia de Entra ID | Free | Toda la configuración es visible en cualquier edición |
-
-### A4.9 Riesgos
-
-- **Romper una aplicación al corregir** una URI que sí se usaba. Mitigación: la corrección la hace el owner, que conoce la aplicación, nunca el runbook.
-- **Falsos positivos** en aplicaciones legítimamente multiinquilino. Mitigación: lista de excepciones justificadas.
-- **Owners sin conocimientos técnicos**. Mitigación: instrucciones paso a paso y canal de dudas con el equipo de identidad.
-
-### A4.10 Valor
-
-- Cierre de vulnerabilidades de configuración antes de que las encuentre un atacante o un auditor.
-- Un estándar de configuración que se aplica de forma continua, no solo al crear la aplicación.
-- Menos secretos de larga duración, lo que refuerza la iniciativa 1.
-
-## A5. Iniciativa: Alerta de credenciales añadidas a apps (n.º 13 del catálogo)
+## A7. Iniciativa: Alerta de credenciales añadidas a apps (n.º 7 del catálogo)
 
 Cada vez que alguien añade un secreto o un certificado a una aplicación o a un service principal, se comprueba si el cambio encaja con el proceso y, si no encaja, se alerta al equipo de identidad en minutos.
 
-### A5.1 Qué hace y para qué sirve
+### A7.1 Qué hace y para qué sirve
 
 Cada vez que alguien añade un secreto o un certificado a una aplicación o a un service principal, la iniciativa lo detecta en los registros de auditoría y comprueba si el cambio encaja con el proceso: si lo hizo un owner de la app, si había un ticket de renovación, si la app tiene permisos elevados. Los cambios que no encajan generan una alerta inmediata al equipo de identidad. Sirve para detectar una de las técnicas de persistencia favoritas de los atacantes: añadir su propia credencial a una aplicación con permisos amplios para seguir entrando aunque se cambien las contraseñas de los usuarios.
 
-### A5.2 Cómo se podría agentizar
+### A7.2 Cómo se podría agentizar
 
 El agente investiga cada alerta antes de que llegue a una persona. Revisa quién hizo el cambio, desde dónde y con qué rol; si esa persona suele gestionar esa app; si hubo inicios de sesión de la aplicación con la credencial nueva y desde qué direcciones; y si coincide con un aviso de caducidad de la iniciativa 1. Con eso clasifica la alerta como renovación legítima, cambio sin proceso o posible compromiso, y en este último caso prepara la contención (retirar la credencial, deshabilitar la app) para que un analista la apruebe.
 
-### A5.3 Pasos para hacerlo realidad
+### A7.3 Pasos para hacerlo realidad
 
 **Fase 1. Preparación**
 
@@ -468,7 +659,7 @@ El agente investiga cada alerta antes de que llegue a una persona. Revisa quién
 1. Añadir a la Logic App una llamada a Azure OpenAI (o un playbook con Security Copilot) que reciba los datos enriquecidos y clasifique la alerta: renovación legítima, cambio sin proceso o posible compromiso.
 2. Para posible compromiso, preparar las acciones de contención para que un analista las apruebe desde la tarjeta de Teams.
 
-### A5.4 Qué se necesita
+### A7.4 Qué se necesita
 
 - Log Analytics workspace con la configuración de diagnóstico de Entra enviando AuditLogs y SignInLogs (exige P1; coste por GB ingerido).
 - Regla de alerta de Azure Monitor y grupo de acciones, o Microsoft Sentinel.
@@ -476,11 +667,11 @@ El agente investiga cada alerta antes de que llegue a una persona. Revisa quién
 - Rol Security Administrator para la configuración de diagnóstico.
 - Licencia: P1. Opcional: Sentinel y Security Copilot (SCU).
 
-### A5.5 Problema
+### A7.5 Problema
 
 Añadir una credencial propia a una aplicación que ya tiene permisos amplios es una técnica de persistencia muy usada por los atacantes: les permite seguir entrando aunque se cambien las contraseñas de todos los usuarios. En el registro de auditoría ese cambio aparece como una línea más, mezclada con las renovaciones legítimas, y nadie lo revisa en tiempo real.
 
-### A5.6 Solución propuesta
+### A7.6 Solución propuesta
 
 1. Enviar los registros de auditoría de Entra a Log Analytics mediante la configuración de diagnóstico.
 2. Crear una regla que detecte la adición de credenciales a aplicaciones y service principals.
@@ -489,11 +680,11 @@ Añadir una credencial propia a una aplicación que ya tiene permisos amplios es
 5. Los que no encajan generan una alerta inmediata con todo el contexto, con prioridad alta si la aplicación tiene permisos elevados.
 6. Si se usa Microsoft Sentinel, la regla se convierte en una regla analítica con su incidente.
 
-### A5.7 Automatización frente a agentización
+### A7.7 Automatización frente a agentización
 
 La detección es una regla fija (nivel 2). El agente investiga cada alerta antes de que llegue a una persona (nivel 3): revisa desde dónde se hizo el cambio, si la aplicación ha iniciado sesión con la credencial nueva y desde qué direcciones, y clasifica el caso como renovación legítima, cambio sin proceso o posible compromiso. En este último caso prepara la contención (retirar la credencial, deshabilitar la aplicación) para que la apruebe un analista.
 
-### A5.8 Permisos y licencias
+### A7.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -503,210 +694,19 @@ La detección es una regla fija (nivel 2). El agente investiga cada alerta antes
 | Licencia de Entra ID | P1 para enviar registros de inicio de sesión a Log Analytics | La auditoría básica está en todas las ediciones |
 | Azure Monitor o Sentinel | Coste por volumen de datos ingeridos | Reglas de alerta |
 
-### A5.9 Riesgos
+### A7.9 Riesgos
 
 - **Ruido por renovaciones legítimas**. Mitigación: correlacionar con la iniciativa 1 y con los owners.
 - **Coste de ingesta** si se envían todos los registros. Mitigación: filtrar las categorías necesarias.
 - **Contención que rompe un servicio**. Mitigación: la contención siempre requiere aprobación humana.
 
-### A5.10 Valor
+### A7.10 Valor
 
 - Detección temprana de una técnica de ataque silenciosa y de alto impacto.
 - Trazabilidad de quién cambia credenciales y por qué.
 - Base técnica (registros en Log Analytics) que reutilizan otras iniciativas.
 
-## A6. Iniciativa: Certificados de firma SAML de las enterprise apps (n.º 41 del catálogo)
-
-Vigila la caducidad de los certificados con los que Entra firma los tokens SAML de cada aplicación empresarial y coordina su renovación con el proveedor antes de que el inicio de sesión deje de funcionar.
-
-### A6.1 Qué hace y para qué sirve
-
-Cada aplicación con inicio de sesión único SAML tiene un certificado de firma de tokens, normalmente de tres años, que Entra usa para firmar las aserciones. Cuando caduca, la aplicación rechaza el token y nadie puede entrar. A diferencia de los secretos de la iniciativa A1, aquí la renovación no termina en Entra: hay que generar el certificado nuevo, enviarlo al proveedor o al equipo de la aplicación, que lo cargue, y solo entonces activarlo. Esta iniciativa detecta los certificados que caducan, genera el nuevo con antelación, avisa al responsable con los metadatos actualizados y sigue el proceso hasta que el certificado nuevo está activo. Sirve para evitar caídas de aplicaciones de negocio (nómina, CRM, viajes) por un certificado olvidado.
-
-### A6.2 Cómo se podría agentizar
-
-El agente prepara para cada aplicación el mensaje al proveedor con la URL de metadatos y las instrucciones de su producto, porque cada SaaS tiene su propio procedimiento. Lleva el seguimiento de la conversación, detecta cuándo el proveedor confirma la carga y propone el momento de activar el certificado nuevo. La activación la confirma una persona.
-
-### A6.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparar la plataforma**
-
-1. Reutilizar la plataforma común (sección Plataforma base).
-2. Conceder a la identidad administrada Application.Read.All para el inventario y, solo para el runbook de renovación, Application.ReadWrite.All.
-3. Crear en la Storage Account la tabla `CertificadosSaml` para guardar estado y avisos.
-
-**Fase 2. Inventario semanal**
-
-1. Runbook `Get-SamlCerts`: `Get-MgServicePrincipal -All -Filter "preferredSingleSignOnMode eq 'saml'" -Property id,displayName,appId,keyCredentials,preferredTokenSigningKeyThumbprint,notificationEmailAddresses`.
-2. Para cada aplicación, quedarse con las `keyCredentials` de uso `Sign` y leer `endDateTime`.
-3. Marcar el certificado activo (el que coincide con `preferredTokenSigningKeyThumbprint`) y calcular los días hasta su caducidad.
-4. Leer los owners (`Get-MgServicePrincipalOwner`) y las direcciones de notificación; si no hay ninguna, marcar la aplicación como huérfana para la iniciativa A7.
-
-**Fase 3. Generar el certificado nuevo con antelación**
-
-1. A 60 días de la caducidad, crear el certificado nuevo inactivo: `Add-MgServicePrincipalTokenSigningCertificate -ServicePrincipalId {id} -EndDateTime (Get-Date).AddYears(3)`.
-2. Comprobar que el certificado anterior sigue siendo el activo: el nuevo no se usa hasta que se cambie la huella preferida.
-3. Guardar en la tabla la huella nueva y el estado `Generado`.
-
-**Fase 4. Aviso y coordinación**
-
-1. Enviar al responsable, desde el buzón de la plataforma, la URL de metadatos de federación de la aplicación y el certificado nuevo en Base64.
-2. Recordatorios a 30, 15 y 7 días si no hay confirmación de que el proveedor lo ha cargado.
-3. Si la aplicación admite varios certificados a la vez, pedir que carguen el nuevo sin quitar el antiguo.
-
-**Fase 5. Activación con aprobación**
-
-1. Cuando el responsable confirma, enviar una tarjeta de aprobación a Teams.
-2. Al aprobar: `Update-MgServicePrincipal -ServicePrincipalId {id} -PreferredTokenSigningKeyThumbprint {huellaNueva}`.
-3. Pedir al responsable una prueba de inicio de sesión y, si falla, volver a la huella anterior.
-4. Registrar el cambio y cerrar el caso en la tabla.
-
-**Fase 6. Capa de agente**
-
-1. El agente redacta el mensaje al proveedor adaptado a su producto y lleva el hilo de la conversación.
-2. Propone la fecha de activación; la activación siempre la aprueba una persona.
-
-### A6.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Application.Read.All; Application.ReadWrite.All solo para generar y activar certificados.
-- Mail.Send limitado al buzón de la plataforma.
-- Storage Account (Table).
-- Licencia: Free.
-
-### A6.5 Problema
-
-Los certificados de firma SAML duran años, así que nadie recuerda cuándo caducan. Entra envía avisos a una dirección de notificación que suele ser la de quien configuró la aplicación, que a menudo ya no está. El resultado es una caída de una aplicación de negocio un lunes por la mañana y una renovación urgente con un proveedor que tarda días en responder.
-
-### A6.6 Solución propuesta
-
-1. Inventariar cada semana todas las aplicaciones SAML y la fecha de caducidad de su certificado activo.
-2. Generar el certificado nuevo con 60 días de antelación, sin activarlo.
-3. Avisar al responsable con los metadatos y el certificado nuevo, y recordar hasta que confirme.
-4. Activar el certificado nuevo con aprobación y comprobar el inicio de sesión.
-5. Corregir las direcciones de notificación vacías u obsoletas.
-
-### A6.7 Automatización frente a agentización
-
-El inventario, la generación del certificado y los avisos son automatización pura (nivel 2). El agente aporta en la coordinación con el proveedor (nivel 3): redacta el mensaje adecuado para cada producto y sigue la respuesta. La activación es una acción con aprobación humana.
-
-### A6.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph Application.Read.All | Lectura de service principals y certificados | Inventario |
-| Graph Application.ReadWrite.All | Solo en la identidad del runbook de renovación | Generar y activar certificados |
-| Mail.Send acotado | Buzón de la plataforma con RBAC for Applications | Avisos |
-| Licencias | Entra ID Free | El SSO SAML está incluido |
-
-### A6.9 Riesgos
-
-- **Activar el certificado antes de que el proveedor lo cargue**: corta el acceso. Mitigación: activación solo tras confirmación y con vuelta atrás preparada.
-- **Permiso de escritura amplio**. Application.ReadWrite.All permite modificar cualquier aplicación. Mitigación: identidad separada, registro y alerta de cada cambio.
-- **Proveedores lentos**. Mitigación: empezar a 60 días y escalar al responsable de negocio.
-
-### A6.10 Valor
-
-- Cero caídas de aplicaciones por certificados SAML caducados.
-- Renovaciones planificadas en lugar de urgentes.
-- Inventario fiable de las aplicaciones federadas y sus responsables.
-
-## A7. Iniciativa: Aplicaciones y service principals sin owner (n.º 42 del catálogo)
-
-Detecta las aplicaciones y service principals que no tienen owner o cuyo owner ya no está en la empresa, y propone y asigna un responsable real.
-
-### A7.1 Qué hace y para qué sirve
-
-Muchas iniciativas del catálogo dependen de saber a quién avisar: caducidades, permisos excesivos, consentimientos. Pero buena parte de las aplicaciones registradas no tienen owner, o lo tienen deshabilitado porque la persona se fue. Esta iniciativa localiza esas aplicaciones, busca pistas de quién es el responsable real (quién la creó, quién la usa, qué grupo tiene acceso, a qué departamento pertenece) y propone un owner que lo confirma antes de asignarlo. Sirve para que el resto de avisos lleguen a alguien y para que cada aplicación tenga una persona que responda por ella.
-
-### A7.2 Cómo se podría agentizar
-
-Es una tarea de investigación ideal para un agente: cruza registros de auditoría, inicios de sesión, asignaciones de usuarios y grupos y el directorio para deducir el responsable probable, y explica en qué se basa. Después pregunta a esa persona si acepta la responsabilidad. Si la rechaza, prueba con el siguiente candidato o con el responsable del departamento.
-
-### A7.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparar la plataforma**
-
-1. Reutilizar la plataforma común (sección Plataforma base).
-2. Conceder a la identidad administrada Application.Read.All, AuditLog.Read.All, User.Read.All y Directory.Read.All.
-3. Crear la tabla `PropuestasOwner` en la Storage Account.
-
-**Fase 2. Inventario de huérfanas**
-
-1. Runbook `Get-OrphanApps`: `Get-MgApplication -All` y, para cada una, `Get-MgApplicationOwner`.
-2. Hacer lo mismo con los service principals de tipo aplicación del propio tenant (`Get-MgServicePrincipal -All -Filter "servicePrincipalType eq 'Application'"` y `Get-MgServicePrincipalOwner`).
-3. Marcar como huérfanas las que no tienen owner y las que solo tienen owners deshabilitados (`accountEnabled` false) o eliminados.
-4. Excluir las aplicaciones de Microsoft y las de proveedores externos, que se gestionan de otra forma.
-
-**Fase 3. Búsqueda de candidatos**
-
-1. Creador: buscar en Log Analytics el evento `Add application` y leer `InitiatedBy` (los registros de auditoría tienen retención limitada, por eso conviene haberlos enviado a Log Analytics).
-2. Usuarios: `Get-MgServicePrincipalAppRoleAssignedTo` para ver qué grupos y usuarios tienen acceso, y SigninLogs para ver quién la usa más.
-3. Contexto: departamento y responsable de los candidatos (`Get-MgUser -Property department,manager`).
-4. Puntuar a cada candidato y quedarse con los tres mejores.
-
-**Fase 4. Confirmación y asignación**
-
-1. Enviar al candidato principal un correo o tarjeta de Teams con la aplicación, el motivo de la propuesta y dos botones: acepto o no soy yo.
-2. Si acepta, añadirlo con `New-MgApplicationOwnerByRef` (identidad con Application.ReadWrite.All) y registrar el cambio.
-3. Si no acepta o no responde en 10 días, pasar al siguiente candidato y, al final, al responsable del departamento.
-4. Las aplicaciones sin responsable tras todo el proceso pasan a la lista de candidatas a retirada de la iniciativa A2.
-
-**Fase 5. Prevención**
-
-1. Exigir al menos dos owners por aplicación en el procedimiento de alta.
-2. Incluir en la iniciativa B2 (bajas) la reasignación de las aplicaciones de la persona que se va.
-
-**Fase 6. Capa de agente**
-
-1. El agente hace la investigación de candidatos y explica la evidencia de cada uno.
-2. La asignación solo se hace cuando la persona acepta.
-
-### A7.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: Application.Read.All, AuditLog.Read.All, User.Read.All, Directory.Read.All; Application.ReadWrite.All solo para asignar.
-- Log Analytics con los registros de auditoría y de inicios de sesión (exige P1 para exportarlos; sin él, solo 7 días de auditoría en la API).
-- Licencia: Free para el inventario; P1 recomendado.
-
-### A7.5 Problema
-
-Sin owner, nadie recibe los avisos de caducidad, nadie justifica los permisos y nadie decide si la aplicación se puede retirar. Hoy averiguar quién es el responsable de una aplicación exige revisar registros a mano y preguntar por correo a medio departamento.
-
-### A7.6 Solución propuesta
-
-1. Inventariar cada mes las aplicaciones y service principals sin owner o con owners inactivos.
-2. Buscar candidatos por creación, uso y acceso.
-3. Pedir confirmación al candidato antes de asignarlo.
-4. Escalar al responsable del departamento si nadie acepta.
-5. Llevar las que siguen huérfanas a la revisión de retirada.
-
-### A7.7 Automatización frente a agentización
-
-El inventario es automatización (nivel 1). La búsqueda del responsable es claramente agentizable (nivel 3): exige combinar varias fuentes e interpretar. La asignación se hace solo con la aceptación de la persona.
-
-### A7.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph Application.Read.All, Directory.Read.All | Lectura de aplicaciones, owners y asignaciones | Inventario |
-| Graph AuditLog.Read.All | Registros de auditoría e inicios de sesión | Buscar candidatos |
-| Graph Application.ReadWrite.All | Solo en la identidad de asignación | Añadir owner |
-| Licencias | Free; P1 para conservar registros | Historia de creación y uso |
-
-### A7.9 Riesgos
-
-- **Asignar a la persona equivocada**. Mitigación: siempre con su aceptación.
-- **Owner como vía de escalada**: un owner puede añadir credenciales a la aplicación. Mitigación: no asignar owners a aplicaciones con permisos de nivel 0 sin revisión de seguridad (iniciativa D7).
-- **Registros insuficientes**. Mitigación: enviar los registros a Log Analytics desde el primer día.
-
-### A7.10 Valor
-
-- Cada aplicación con una persona responsable.
-- Los avisos del resto de iniciativas llegan a alguien.
-- Base para retirar las aplicaciones que nadie reclama.
-
-## A8. Iniciativa: Sustitución de secretos por federación de identidades (n.º 43 del catálogo)
+## A8. Iniciativa: Sustitución de secretos por federación de identidades (n.º 8 del catálogo)
 
 Identifica las aplicaciones que usan secretos o certificados desde Azure, GitHub u otros entornos que admiten federación, y planifica su paso a identidades administradas o credenciales federadas para que dejen de existir secretos que caducan o se filtran.
 
@@ -748,7 +748,7 @@ El agente analiza dónde y cómo se usa cada aplicación (IP de origen, tipo de 
 **Fase 5. Prevención**
 
 1. Con Workload ID Premium, configurar la directiva de gestión de aplicaciones predeterminada del tenant (`Update-MgPolicyDefaultAppManagementPolicy`) para bloquear secretos nuevos o limitar su vida máxima en aplicaciones creadas a partir de una fecha.
-2. Sin esa licencia, documentar el estándar y vigilar con la iniciativa A5 los secretos nuevos.
+2. Sin esa licencia, documentar el estándar y vigilar con la iniciativa A7 los secretos nuevos.
 
 **Fase 6. Capa de agente**
 
@@ -794,7 +794,7 @@ La detección y la comprobación son automatización (nivel 1). La propuesta por
 
 - Menos secretos que renovar y vigilar.
 - Menor riesgo de credenciales filtradas.
-- Menos trabajo en las iniciativas A1, A5 y A2.
+- Menos trabajo en las iniciativas A1, A7 y A6.
 
 
 ---

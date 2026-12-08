@@ -2,19 +2,201 @@
 
 Cada persona pasa por tres momentos que generan trabajo manual: llega, cambia de puesto y se va. Entre medias, su cuenta puede quedar inactiva o con datos incorrectos. Estas siete iniciativas automatizan ese recorrido, respetando que en un entorno híbrido la fuente de autoridad de los usuarios es AD.
 
-## B1. Iniciativa: Cuentas inactivas e invitados (n.º 2 del catálogo)
+## B1. Iniciativa: Calidad de los datos del directorio (n.º 9 del catálogo)
 
-Un proceso semanal identifica usuarios e invitados sin inicio de sesión en 90 días, pide confirmación a su manager o patrocinador y deshabilita las cuentas no confirmadas tras un plazo de gracia.
+Una revisión semanal detecta atributos vacíos, incoherentes o fuera de catálogo en los usuarios (manager, departamento, puesto, ubicación, teléfono) y propone la corrección a quien puede validarla, aplicándola en AD.
 
 ### B1.1 Qué hace y para qué sirve
 
-Cada semana se consulta la fecha del último inicio de sesión correcto de todos los usuarios e invitados. Los que superan 90 días sin actividad (60 para invitados), salvo cuentas de servicio y de emergencia, se envían a su manager o al patrocinador del invitado para que confirme si siguen haciendo falta. Si en 14 días nadie confirma, la cuenta se deshabilita: en Entra para los invitados y cuentas cloud, y en AD para los usuarios sincronizados. Pasado otro mes, se propone su borrado. Sirve para cerrar puertas que nadie vigila, porque una cuenta olvidada es el objetivo favorito de un atacante, y para recuperar licencias que se están pagando sin uso.
+Cada semana se revisan los atributos de todos los usuarios: manager vacío o que apunta a alguien deshabilitado, departamento, puesto o ubicación vacíos o con valores fuera del catálogo, teléfonos con formato incorrecto, nombres con mayúsculas incoherentes. Cada responsable recibe la lista de su equipo para corregir, o se corrige en origen si los datos vienen de RR. HH. Sirve porque casi todas las demás iniciativas dependen de estos datos: sin manager no hay a quién escalar, sin departamento no funcionan los grupos dinámicos ni el acceso por perfil, y sin ubicación de uso fallan las licencias.
 
 ### B1.2 Cómo se podría agentizar
 
-Un agente puede ir más allá de la fecha de inactividad y valorar cada caso como lo haría un técnico con tiempo. Cruza la inactividad con otras señales: si el buzón sigue recibiendo y enviando correo, si la persona es owner de aplicaciones o grupos, si RR. HH. la tiene de baja temporal, si es un invitado de un proyecto ya cerrado. Con eso propone una decisión razonada («deshabilitar: proveedor cuyo contrato terminó en marzo y sin actividad desde entonces») o una excepción («mantener: baja por maternidad, vuelve en enero»). El manager aprueba o rechaza con un clic, y el agente ejecuta solo lo aprobado.
+El agente hace de documentalista paciente. Propone el valor correcto para cada atributo erróneo a partir de otras fuentes: el manager probable según el organigrama y los compañeros de grupo, el departamento normalizado a partir de variantes («RRHH», «Recursos humanos», «HR»), la ubicación a partir de la oficina asignada. Agrupa las correcciones en un lote que un responsable revisa y aprueba de una vez, y como los usuarios son sincronizados, el cambio se aplica en AD.
 
 ### B1.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. Completar la plataforma base con Hybrid Runbook Worker (la lectura de AD no necesita permisos especiales) y conceder a la identidad administrada `User.Read.All` y `Domain.Read.All`.
+2. Pedir a RR. HH. el catálogo oficial de departamentos, puestos y centros, y guardarlo como JSON en la Storage Account.
+3. Acordar con RR. HH. quién corrige cada atributo y en qué sistema (casi siempre en el de RR. HH. o en AD, nunca en Entra para cuentas sincronizadas).
+
+**Fase 2. Runbook en AD**
+
+1. Crear el runbook `Test-CalidadDatosAD` para ejecutarse en el Hybrid Worker.
+2. Leer los usuarios activos: `Get-ADUser -Filter 'Enabled -eq $true' -SearchBase <OU usuarios> -Properties department,title,manager,employeeID,mail,proxyAddresses,userPrincipalName,company,physicalDeliveryOfficeName`.
+3. Regla 1: manager vacío.
+4. Regla 2: manager deshabilitado (comprobar con `Get-ADUser <manager> -Properties Enabled`).
+5. Regla 3: departamento, puesto o centro fuera del catálogo.
+6. Regla 4: `employeeID` vacío o duplicado (agrupar con `Group-Object employeeID`).
+7. Regla 5: sufijo del UPN que no está entre los dominios verificados de Entra (`Get-MgDomain` desde la parte de nube).
+8. Regla 6: `mail` que no aparece como `SMTP:` principal en `proxyAddresses`.
+9. Regla 7: bucles de manager (A es manager de B y B de A).
+
+**Fase 3. Comprobaciones en Entra**
+
+1. `Get-MgUser -All -Property id,userPrincipalName,onPremisesProvisioningErrors,onPremisesSyncEnabled` y filtrar los que tienen errores de aprovisionamiento.
+2. Cruzar con los resultados de AD para tener una sola fila por persona.
+
+**Fase 4. Informe y corrección**
+
+1. Generar un CSV con persona, regla incumplida, valor actual y valor esperado cuando se conoce.
+2. Subirlo a blob y enviar a cada responsable de datos solo sus filas.
+3. Medir cada semana el número de incidencias por regla para ver la tendencia.
+4. Programar el runbook cada lunes.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Si RR. HH. puede exportar sus datos, pasar a Azure OpenAI la fila de AD y la de RR. HH. para que proponga el valor correcto y redacte la petición de cambio.
+2. Para departamentos mal escritos, pedir al modelo la correspondencia con el catálogo (por ejemplo, «Finanzas y Control» con «Finanzas»).
+
+### B1.4 Qué se necesita
+
+- Hybrid Runbook Worker (solo lectura en AD).
+- Automation Account con identidad administrada y Graph User.Read.All y Domain.Read.All.
+- Storage Account para los informes.
+- Licencia: Entra ID Free.
+
+### B1.5 Problema
+
+Casi todas las automatizaciones dependen de que los datos del directorio sean correctos: sin manager no hay a quién escalar ni quién aprueba, sin departamento fiable no funcionan los grupos dinámicos ni los perfiles de acceso, y sin ubicación de uso fallan las licencias. Con los años, los atributos se degradan: managers que se fueron, departamentos escritos de cinco maneras, campos vacíos. Nadie es dueño de esa calidad y se corrige caso a caso cuando algo falla.
+
+### B1.6 Solución propuesta
+
+1. Definir el catálogo de valores válidos para departamento, puesto, oficina y país, idealmente alineado con RR. HH.
+2. Cada semana, el runbook revisa todos los usuarios y señala: manager vacío o deshabilitado, valores fuera de catálogo, campos obligatorios vacíos y formatos incorrectos.
+3. Propone el valor correcto cuando es deducible (por ejemplo, normalizar «RRHH» a «Recursos Humanos»).
+4. Envía a cada responsable de área un lote con las correcciones de su equipo para aprobar.
+5. Aplica en AD las correcciones aprobadas mediante Hybrid Runbook Worker y deja que Entra Connect las sincronice.
+6. Publica un indicador de calidad del directorio (porcentaje de usuarios con datos completos y válidos).
+
+### B1.7 Automatización frente a agentización
+
+Las validaciones son reglas fijas (nivel 1). El agente es especialmente útil para proponer correcciones que no son una simple regla (nivel 3): deducir el manager probable a partir de los grupos y del organigrama, reconocer variantes de un mismo departamento, o detectar que una persona tiene un puesto que no encaja con su departamento. Las correcciones se aplican por lotes aprobados por una persona.
+
+### B1.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| `User.Read.All` (aplicación) | Atributos de todos los usuarios | Detectar errores |
+| Cuenta de AD delegada | Escritura solo en los atributos acordados de las OU de empleados | Corregir en la fuente de autoridad |
+| `Mail.Send` acotado | Mismo buzón remitente | Enviar los lotes |
+| Licencia de Entra ID | Free | Atributos visibles en cualquier edición |
+
+### B1.9 Riesgos
+
+- **Corregir en Entra lo que AD sobrescribe**. Mitigación: aplicar siempre en AD para usuarios sincronizados.
+- **Conflicto con RR. HH.** si el sistema de nómina es la fuente real de esos datos. Mitigación: acordar qué sistema manda en cada atributo.
+- **Propuestas erróneas de manager**. Mitigación: aprobación por el responsable del área.
+
+### B1.10 Valor
+
+- Cimientos fiables para el resto de iniciativas, en especial la 2, la 6, la 14 y la 15.
+- Mejores búsquedas en el directorio y organigramas correctos en Teams y Outlook.
+- Un indicador de calidad que se puede seguir y mostrar.
+
+## B2. Iniciativa: Cuentas no personales: servicio, compartidas y buzones (n.º 10 del catálogo)
+
+Inventaría las cuentas de usuario que no corresponden a una persona (cuentas de servicio, cuentas compartidas, buzones compartidos y de sala con inicio de sesión habilitado), les asigna un responsable y bloquea el inicio de sesión donde no hace falta.
+
+### B2.1 Qué hace y para qué sirve
+
+En todo directorio hay cuentas de usuario que no son personas: la cuenta del escáner, la de una integración antigua, la cuenta "recepcion" que usan cinco personas, los buzones compartidos y de sala que se crearon con inicio de sesión habilitado. Escapan a los procesos de altas y bajas, a menudo están excluidas de MFA y nadie revisa sus contraseñas. Esta iniciativa las identifica, las etiqueta, les asigna un responsable, bloquea el inicio de sesión de los buzones que no lo necesitan y propone sustituir las cuentas de servicio por identidades administradas o service principals. Sirve para cerrar una de las puertas más usadas por los atacantes: cuentas con contraseña fija, sin MFA y sin dueño.
+
+### B2.2 Cómo se podría agentizar
+
+El agente clasifica cada cuenta dudosa a partir de su nombre, sus inicios de sesión (interactivos o no, desde qué equipos y aplicaciones) y sus pertenencias, y pregunta al posible responsable qué uso tiene. Propone el destino de cada cuenta: bloquear, convertir, mantener con controles o eliminar. Las acciones las aprueba una persona.
+
+### B2.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparar la plataforma**
+
+1. Reutilizar la plataforma común (sección Plataforma base).
+2. Conceder a la identidad administrada User.Read.All y AuditLog.Read.All; para Exchange Online, el rol View-Only Recipients y el permiso Exchange.ManageAsApp.
+3. Definir cómo se marca una cuenta no personal: atributo de seguridad personalizado (por ejemplo `TipoCuenta = Servicio | Compartida | Recurso`) o, en AD, `extensionAttribute` sincronizado.
+
+**Fase 2. Buzones con inicio de sesión habilitado**
+
+1. `Connect-ExchangeOnline -ManagedIdentity -Organization {dominio}` y `Get-EXOMailbox -RecipientTypeDetails SharedMailbox,RoomMailbox,EquipmentMailbox -ResultSize Unlimited`.
+2. Cruzar con `Get-MgUser -UserId {id} -Property accountEnabled,signInActivity`.
+3. Proponer el bloqueo de los que tienen `accountEnabled` true; si son sincronizados, deshabilitarlos en AD.
+
+**Fase 3. Cuentas de servicio y compartidas**
+
+1. Candidatas: cuentas sin `employeeId` ni `manager`, nombres con patrones (svc, srv, test, admin, scan), solo inicios de sesión no interactivos o desde muchos equipos distintos.
+2. Consulta KQL en SigninLogs por cuenta: aplicaciones, equipos, IP y si se completa MFA.
+3. Enviar al posible responsable (por departamento o por quien la creó) una pregunta: para qué se usa y quién responde por ella.
+
+**Fase 4. Destino de cada cuenta**
+
+1. Integraciones: sustituir por service principal o identidad administrada (iniciativa A8) y deshabilitar la cuenta.
+2. Cuentas compartidas por personas: sustituir por cuentas personales con acceso delegado o por un buzón compartido.
+3. Cuentas que deben seguir: etiquetarlas, asignar patrocinador, restringirlas con acceso condicional (ubicación, dispositivo) e incluirlas en la revisión trimestral.
+4. Cuentas sin responsable ni uso en 90 días: deshabilitar y eliminar con el procedimiento de la iniciativa B3.
+
+**Fase 5. Capa de agente**
+
+1. El agente clasifica las cuentas dudosas y explica por qué cree que no son personales.
+2. Propone el destino de cada una; las acciones se aprueban de una en una o por lotes revisados.
+
+### B2.4 Qué se necesita
+
+- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
+- Graph: User.Read.All, AuditLog.Read.All; User.EnableDisableAccount.All solo para bloquear cuentas en la nube.
+- Exchange Online: rol View-Only Recipients para la identidad administrada.
+- Hybrid Runbook Worker para las cuentas sincronizadas.
+- Licencia: Free; P1 para signInActivity y acceso condicional.
+
+### B2.5 Problema
+
+Las cuentas que no son personas no tienen jefe que avise de su baja ni persona que complete MFA. Por eso se excluyen de las directivas, conservan contraseñas antiguas y se olvidan. Son el objetivo preferido de los ataques de password spray.
+
+### B2.6 Solución propuesta
+
+1. Bloquear el inicio de sesión de los buzones compartidos, de sala y de equipo.
+2. Identificar las cuentas de servicio y compartidas por sus patrones de uso.
+3. Asignar responsable y decidir el destino de cada una.
+4. Etiquetar y proteger con acceso condicional las que deban seguir.
+
+### B2.7 Automatización frente a agentización
+
+El bloqueo de buzones es automatización con aprobación (nivel 3). La clasificación de cuentas dudosas es agentizable, porque exige interpretar nombres, usos y contexto.
+
+### B2.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Graph User.Read.All, AuditLog.Read.All | Lectura de usuarios e inicios de sesión | Inventario |
+| Exchange View-Only Recipients | Lectura de buzones | Buzones compartidos |
+| Graph User.EnableDisableAccount.All | Identidad separada | Bloquear cuentas en la nube |
+| Licencias | Free; P1 para signInActivity | Uso de cada cuenta |
+
+### B2.9 Riesgos
+
+- **Bloquear una cuenta que usa un proceso crítico**. Mitigación: confirmar con el responsable y deshabilitar antes de borrar.
+- **Falsos positivos**: personas con nombres que parecen de servicio. Mitigación: revisión humana.
+- **Permisos de Exchange**. Mitigación: solo lectura para el inventario.
+
+### B2.10 Valor
+
+- Menos cuentas con contraseña fija y sin MFA.
+- Cada cuenta no personal con responsable.
+- Superficie de ataque reducida.
+
+## B3. Iniciativa: Cuentas inactivas e invitados (n.º 11 del catálogo)
+
+Un proceso semanal identifica usuarios e invitados sin inicio de sesión en 90 días, pide confirmación a su manager o patrocinador y deshabilita las cuentas no confirmadas tras un plazo de gracia.
+
+### B3.1 Qué hace y para qué sirve
+
+Cada semana se consulta la fecha del último inicio de sesión correcto de todos los usuarios e invitados. Los que superan 90 días sin actividad (60 para invitados), salvo cuentas de servicio y de emergencia, se envían a su manager o al patrocinador del invitado para que confirme si siguen haciendo falta. Si en 14 días nadie confirma, la cuenta se deshabilita: en Entra para los invitados y cuentas cloud, y en AD para los usuarios sincronizados. Pasado otro mes, se propone su borrado. Sirve para cerrar puertas que nadie vigila, porque una cuenta olvidada es el objetivo favorito de un atacante, y para recuperar licencias que se están pagando sin uso.
+
+### B3.2 Cómo se podría agentizar
+
+Un agente puede ir más allá de la fecha de inactividad y valorar cada caso como lo haría un técnico con tiempo. Cruza la inactividad con otras señales: si el buzón sigue recibiendo y enviando correo, si la persona es owner de aplicaciones o grupos, si RR. HH. la tiene de baja temporal, si es un invitado de un proyecto ya cerrado. Con eso propone una decisión razonada («deshabilitar: proveedor cuyo contrato terminó en marzo y sin actividad desde entonces») o una excepción («mantener: baja por maternidad, vuelve en enero»). El manager aprueba o rechaza con un clic, y el agente ejecuta solo lo aprobado.
+
+### B3.3 Pasos para hacerlo realidad
 
 **Fase 1. Preparación**
 
@@ -58,7 +240,7 @@ Un agente puede ir más allá de la fecha de inactividad y valorar cada caso com
 1. Antes de deshabilitar, pasar a Azure OpenAI los datos de la cuenta (último acceso, grupos, apps asignadas, si es owner de algo) para que detecte casos especiales: cuentas de servicio mal clasificadas, bajas largas o owners de aplicaciones críticas.
 2. Incluir esa valoración en el correo al manager para que decida con contexto.
 
-### B1.4 Qué se necesita
+### B3.4 Qué se necesita
 
 - Automation Account con identidad administrada.
 - Graph: User.Read.All, AuditLog.Read.All, User.EnableDisableAccount.All; User.ReadWrite.All solo para borrar invitados.
@@ -66,11 +248,11 @@ Un agente puede ir más allá de la fecha de inactividad y valorar cada caso com
 - Storage Account con Table para el estado.
 - Licencia: P1 (signInActivity).
 
-### B1.5 Problema
+### B3.5 Problema
 
 Las cuentas que nadie usa siguen activas: empleados que cambiaron de puesto, cuentas de prueba, proveedores que terminaron su proyecto e invitados B2B que entraron una vez. Cada una es una puerta abierta para un atacante y, a menudo, una licencia pagada sin uso. La limpieza se hace a mano, en campañas esporádicas, persiguiendo a managers por correo.
 
-### B1.6 Solución propuesta
+### B3.6 Solución propuesta
 
 1. El runbook consulta `signInActivity` de todos los usuarios y filtra los que superan 90 días sin inicio de sesión correcto (umbral configurable, por ejemplo 60 días para invitados).
 2. Excluye cuentas de servicio, de emergencia (break-glass) y las marcadas expresamente.
@@ -80,11 +262,11 @@ Las cuentas que nadie usa siguen activas: empleados que cambiaron de puesto, cue
 
 Si la empresa dispone de Microsoft Entra ID Governance, gran parte de esto viene de serie: los [Lifecycle Workflows con disparador de inactividad](https://learn.microsoft.com/en-us/entra/id-governance/lifecycle-workflow-inactive-users) y las revisiones de acceso de invitados sustituyen parte del código propio.
 
-### B1.7 Automatización frente a agentización
+### B3.7 Automatización frente a agentización
 
 Detectar y avisar es automatización (nivel 2). Deshabilitar sin aprobación sería nivel 4 y solo es aceptable para invitados, que son reversibles y de bajo impacto. El agente aporta en el nivel 3: cruza la inactividad con otras señales (¿tiene buzón con actividad?, ¿es owner de apps o grupos?, ¿está de baja larga según RR. HH.?) y propone una decisión justificada que la persona aprueba con un clic.
 
-### B1.8 Permisos y licencias
+### B3.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -95,228 +277,19 @@ Detectar y avisar es automatización (nivel 2). Deshabilitar sin aprobación ser
 | `Mail.Send` acotado | Mismo buzón remitente que la iniciativa 1 | Pedir confirmaciones |
 | Licencia de Entra ID | P1 para `signInActivity`; ID Governance si se usan Lifecycle Workflows | La actividad de inicio de sesión es una función de pago |
 
-### B1.9 Riesgos
+### B3.9 Riesgos
 
 - **Deshabilitar a alguien necesario** (baja médica, cuenta usada solo trimestralmente). Mitigación: confirmación del manager, lista de exclusiones y reactivación inmediata documentada.
 - **Romper una cuenta de servicio** disfrazada de usuario. Mitigación: inventario previo y convención de nombres.
 - **Conflicto híbrido**: deshabilitar en Entra un usuario sincronizado no surte efecto o se revierte en el siguiente ciclo. Mitigación: actuar siempre en AD para esos usuarios.
 
-### B1.10 Valor
+### B3.10 Valor
 
 - Reducción directa de la superficie de ataque, sobre todo en invitados.
 - Ahorro de licencias recuperadas, fácil de cuantificar en euros ante dirección.
 - Evidencia continua para auditorías (ISO 27001, ENS) en lugar de campañas anuales.
 
-## B2. Iniciativa: Bajas de empleados (n.º 6 del catálogo)
-
-Cuando RR. HH. registra una baja, un flujo único deshabilita la cuenta en AD, revoca las sesiones en Entra, retira grupos, roles y licencias, y entrega el buzón y los archivos al manager, todo con registro de cada paso.
-
-### B2.1 Qué hace y para qué sirve
-
-Cuando RR. HH. registra una baja, un flujo único ejecuta todos los pasos que hoy se hacen a mano y por separado. En AD deshabilita la cuenta, la mueve a la OU de bajas y anota la fecha. En Entra revoca todas las sesiones para cortar el acceso al momento, sin esperar a la sincronización, y retira grupos cloud, roles y licencias. Además detecta lo que el usuario poseía (aplicaciones, grupos, equipos de Teams) y lo reasigna a su manager, al que envía un resumen de lo hecho. Sirve para garantizar que nadie conserva acceso después de irse, que es un requisito de cualquier auditoría, y para recuperar licencias el mismo día.
-
-### B2.2 Cómo se podría agentizar
-
-La mayor parte del flujo es automatización pura y conviene que lo sea, porque los pasos están definidos. El agente se reserva para las excepciones, que son las que hoy consumen tiempo. Si el usuario era owner único de una aplicación crítica, el agente propone a quién transferirla según quién la usa. Si la baja parece un cambio de puesto (la misma persona aparece con otro contrato), lo señala antes de deshabilitar nada. Si el manager tiene dudas sobre el buzón o los archivos, el agente le explica las opciones (convertir en buzón compartido, conservar, exportar) y registra su decisión.
-
-### B2.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. Acordar con RR. HH. el disparador: fecha de baja en la herramienta de RR. HH. y cómo llega a AD (atributo `employeeLeaveDateTime` o un campo propio sincronizado como extensión).
-2. Redactar la lista de comprobación de bajas con todos los sistemas implicados: AD, Entra, Exchange, OneDrive, Teams, licencias, roles, dispositivos, apps con cuentas propias.
-3. Completar la plataforma base: Automation Account, Hybrid Runbook Worker y Storage Account.
-4. Conceder a la identidad administrada: `User.ReadWrite.All`, `User.RevokeSessions.All`, `GroupMember.ReadWrite.All`, `RoleManagement.ReadWrite.Directory` y `UserAuthenticationMethod.ReadWrite.All`.
-5. Para Exchange Online: conceder el permiso de aplicación `Exchange.ManageAsApp` (API Office 365 Exchange Online) a la identidad administrada y asignarle en Entra el rol Exchange Recipient Administrator.
-6. En AD, delegar a la cuenta del Hybrid Worker en las OU de usuarios: deshabilitar cuentas, restablecer contraseñas, modificar la pertenencia a grupos y mover objetos.
-7. Crear la OU `Usuarios-Bajas` y la tabla `Bajas` en la Storage Account.
-
-**Fase 2. Runbook de bajas (orquestador)**
-
-1. Crear el runbook `Invoke-BajaEmpleado` con parámetros `UserPrincipalName`, `FechaBaja` y `Responsable`.
-2. Paso 1, en la nube y de inmediato: `Revoke-MgUserSignInSession -UserId <upn>` para invalidar los tokens de actualización.
-3. Paso 2, en AD (en el Hybrid Worker): `Disable-ADAccount`, `Set-ADAccountPassword -Reset` con una contraseña aleatoria larga, y guardar en la tabla la lista de grupos con `Get-ADPrincipalGroupMembership` antes de quitarlos.
-4. Paso 3: quitar los grupos de AD con `Remove-ADGroupMember` (salvo Domain Users) y mover la cuenta con `Move-ADObject` a `Usuarios-Bajas`.
-5. Paso 4: forzar la sincronización con `Start-ADSyncSyncCycle -PolicyType Delta` en el servidor de Entra Connect.
-6. Paso 5, en Entra: quitar los grupos solo de nube con `Remove-MgGroupMemberByRef`.
-7. Paso 6: listar y quitar roles de Entra con `Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '<id>'"` y `Remove-MgRoleManagementDirectoryRoleAssignment`; cancelar también las elegibilidades de PIM.
-8. Paso 7: borrar los métodos de autenticación (Authenticator, teléfono, FIDO2) con los cmdlets `Remove-MgUserAuthentication*Method`.
-9. Paso 8, Exchange: `Connect-ExchangeOnline -ManagedIdentity -Organization <tenant>.onmicrosoft.com`, `Set-Mailbox -Identity <upn> -Type Shared`, `Add-MailboxPermission -User <responsable> -AccessRights FullAccess` y respuesta automática con `Set-MailboxAutoReplyConfiguration`.
-10. Paso 9, OneDrive: dar acceso al responsable con `Set-SPOUser -Site <url OneDrive> -LoginName <responsable> -IsSiteCollectionAdmin $true` (módulo SharePoint Online con un certificado, o la API de Graph).
-11. Paso 10: quitar licencias directas con `Set-MgUserLicense -RemoveLicenses`, una vez convertido el buzón (las de grupo caen al salir de los grupos).
-12. Paso 11: dispositivos del usuario (`Get-MgUserOwnedDevice`); para los corporativos, abrir tarea de retirada o borrado remoto en Intune.
-13. Registrar cada paso con su resultado en la tabla `Bajas` y, si alguno falla, seguir con los demás y marcar la baja como incompleta.
-14. Enviar al responsable y a RR. HH. un resumen con lo hecho y lo pendiente.
-
-**Fase 3. Disparador**
-
-1. Opción nativa: Lifecycle Workflows, plantilla «Offboard an employee», con desencadenador `employeeLeaveDateTime` y tareas nativas (deshabilitar, quitar grupos, quitar licencias); añadir el runbook como extensión personalizada (Logic App) para lo que no cubren.
-2. Opción sin ID Governance: runbook diario que busca en AD con `Get-ADUser -Filter` las cuentas cuya fecha de baja es hoy y llama al orquestador.
-3. Bajas urgentes (despido): un formulario o botón en Teams que llama al runbook por webhook con aprobación de RR. HH.
-
-**Fase 4. Pruebas y producción**
-
-1. Probar con una cuenta de prueba completa (buzón, OneDrive, grupos, rol, dispositivo).
-2. Verificar a los 5 minutos que la cuenta no puede iniciar sesión en ningún servicio.
-3. Documentar la reversión: reactivar en AD, restaurar grupos desde la tabla y reconvertir el buzón.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Antes de ejecutar, pedir a Azure OpenAI un análisis de lo que la persona deja: apps de las que es owner, grupos y equipos que administra, buzones compartidos, flujos de Power Automate.
-2. Incluir en el resumen al responsable una lista de traspasos sugeridos para cada elemento.
-
-### B2.4 Qué se necesita
-
-- Automation Account con identidad administrada y Hybrid Runbook Worker con permisos delegados en las OU necesarias.
-- Graph: User.ReadWrite.All, User.RevokeSessions.All, GroupMember.ReadWrite.All, RoleManagement.ReadWrite.Directory, UserAuthenticationMethod.ReadWrite.All.
-- Exchange Online: permiso Exchange.ManageAsApp y rol Exchange Recipient Administrator para la identidad administrada.
-- Storage Account o Log Analytics para la trazabilidad.
-- Licencia: Free con runbooks; Microsoft Entra ID Governance para Lifecycle Workflows.
-
-### B2.5 Problema
-
-Hoy una baja suele ser una lista de comprobación manual repartida entre varias personas: deshabilitar en AD, esperar a la sincronización, quitar licencias, convertir el buzón, revisar si era owner de algo. Cualquier paso olvidado deja una cuenta con acceso o una licencia pagada. Además, deshabilitar en AD no cierra de inmediato las sesiones abiertas en la nube.
-
-### B2.6 Solución propuesta
-
-1. Disparador: una fecha de baja en el sistema de RR. HH. o en el atributo `employeeLeaveDateTime`, o en su defecto un ticket de baja.
-2. En AD, mediante Hybrid Runbook Worker: deshabilitar la cuenta, moverla a la OU de bajas y anotar la fecha.
-3. En Entra: revocar todas las sesiones y tokens de actualización para que el acceso se corte al momento.
-4. Retirar pertenencia a grupos cloud, asignaciones de roles y licencias (respetando la conversión del buzón a compartido si procede).
-5. Detectar lo que el usuario poseía (apps, grupos, equipos) y reasignarlo al manager, enlazando con las iniciativas 1 y 3.
-6. Enviar al manager un resumen de lo hecho y de lo que necesita su decisión.
-
-Con Microsoft Entra ID Governance, los Lifecycle Workflows de tipo "leaver" cubren buena parte de estos pasos sin código propio.
-
-### B2.7 Automatización frente a agentización
-
-El flujo de baja es automatización de nivel 4 (actuar): los pasos están definidos, son reversibles en las primeras semanas y los dispara una fuente fiable. El agente aporta en las excepciones: un usuario que era owner único de una app crítica, o una baja que en realidad es un cambio de puesto. En esos casos propone qué hacer y espera aprobación.
-
-### B2.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Cuenta de AD delegada | Deshabilitar y mover usuarios en las OU de empleados | Fuente de autoridad híbrida |
-| `User.RevokeSessions.All` (aplicación) | Revocar sesiones | Cortar el acceso en la nube al momento |
-| `GroupMember.ReadWrite.All` (aplicación) | Retirar pertenencias a grupos cloud | Quitar accesos heredados |
-| `LicenseAssignment.ReadWrite.All` (aplicación) | Retirar licencias directas | Recuperar coste |
-| `User-LifeCycleInfo.ReadWrite.All` (aplicación) | Leer y escribir la fecha de baja | Disparador del flujo |
-| Licencia de Entra ID | Free para el runbook propio; ID Governance para Lifecycle Workflows | Elegir entre construir o usar el producto |
-
-### B2.9 Riesgos
-
-- **Baja disparada por error** (fecha mal introducida en RR. HH.). Mitigación: confirmación del manager 24 horas antes y deshabilitar en lugar de borrar.
-- **Permisos de escritura amplios** en la identidad del flujo. Mitigación: identidad dedicada y unidades administrativas para acotar a empleados estándar, excluyendo administradores.
-- **Integración con RR. HH. inexistente**. Mitigación: empezar con el ticket de baja como disparador.
-
-### B2.10 Valor
-
-- Cierre de acceso inmediato y completo, requisito habitual de cualquier auditoría.
-- Horas de trabajo manual ahorradas en cada baja.
-- Licencias recuperadas el mismo día.
-
-## B3. Iniciativa: Altas de empleados (n.º 14 del catálogo)
-
-Un flujo único crea la cuenta en AD a partir de los datos de RR. HH., le asigna en Entra los grupos y licencias de su perfil y le entrega un Temporary Access Pass para que registre su MFA el primer día sin contraseñas de por medio.
-
-### B3.1 Qué hace y para qué sirve
-
-Cuando RR. HH. registra una incorporación, un flujo crea la cuenta en AD en la OU correcta con todos sus atributos (departamento, puesto, manager, ubicación), espera a que se sincronice y en Entra la añade a los grupos que corresponden a su perfil, lo que asigna licencias y accesos. Genera un Temporary Access Pass para que el primer día registre su MFA o su passkey sin conocer ninguna contraseña, y envía al manager las instrucciones de bienvenida. Sirve para que la persona sea productiva desde el primer minuto, para que los accesos iniciales sean coherentes en lugar de copiados de un compañero, y para quitar al equipo de identidad la creación manual de cuentas.
-
-### B3.2 Cómo se podría agentizar
-
-El agente ayuda donde la información de RR. HH. es incompleta o ambigua. Si el puesto no encaja con ningún perfil de acceso definido, compara con personas del mismo departamento y propone un conjunto de grupos razonado («las otras cuatro personas de Tesorería tienen acceso a la app de pagos y a la carpeta de cierres») para que el manager lo confirme. Detecta incoherencias antes de crear nada: un manager que ya no está en la empresa, una fecha de incorporación pasada, un nombre que choca con una cuenta existente. Y puede responder al nuevo empleado sus dudas de acceso el primer día.
-
-### B3.3 Pasos para hacerlo realidad
-
-**Fase 1. Diseño**
-
-1. Acordar con RR. HH. qué sistema es la fuente de autoridad y qué datos envía: employeeId, nombre, apellidos, departamento, puesto, manager (su employeeId), centro, fecha de incorporación y tipo de contrato.
-2. Definir la regla de nombres: formato de `sAMAccountName`, UPN y correo, y cómo resolver duplicados (por ejemplo, añadir la inicial del segundo apellido).
-3. Definir la OU destino según el centro o el tipo de contrato.
-4. Definir la matriz de accesos base por departamento y puesto (grupos de licencias, grupos de seguridad, listas de distribución).
-
-**Fase 2. Aprovisionamiento entrante**
-
-1. Si RR. HH. es Workday o SuccessFactors: en Entra, Enterprise applications, añadir la app de aprovisionamiento a AD correspondiente.
-2. Si no: crear la app «API-driven provisioning to on-premises Active Directory» desde la galería.
-3. Instalar el agente de aprovisionamiento de Entra en dos servidores Windows unidos al dominio (alta disponibilidad) y registrarlo con una cuenta Hybrid Identity Administrator; elegir la gMSA que crea el asistente.
-4. Dar a la gMSA del agente permisos de creación de usuarios en las OU destino.
-5. En la app, configurar la conexión al dominio y las OU, y los mapeos: `employeeId` como atributo de coincidencia, `givenName`, `sn`, `department`, `title`, `manager` (por referencia), `employeeHireDate`, `company`, `physicalDeliveryOfficeName`.
-6. Crear expresiones para el `sAMAccountName` y el UPN con las funciones `SelectUniqueValue`, `NormalizeDiacritics`, `Replace` y `Join`.
-7. Definir el `parentDistinguishedName` con `Switch` según el centro.
-8. Para la opción por API: registrar una app o identidad administrada con `SynchronizationData-User.Upload`, y que el proceso de RR. HH. (o un runbook que lea un CSV) envíe la carga SCIM a `POST /servicePrincipals/{id}/synchronization/jobs/{jobId}/bulkUpload`.
-9. Probar con «Provision on demand» para un usuario de prueba y revisar los registros de aprovisionamiento.
-
-**Fase 3. Accesos de día uno**
-
-1. Crear grupos dinámicos en Entra por departamento (`user.department -eq "Finanzas"`) y asignarles licencias y apps.
-2. Para accesos en AD, crear grupos que el runbook de altas rellene según la matriz.
-3. Activar Lifecycle Workflows, plantilla «Onboard pre-hire employee»: tarea «Generate Temporary Access Pass and send via email to user's manager» unos días antes de `employeeHireDate`.
-4. Plantilla «Onboard new hire employee» el día de entrada: correo de bienvenida y añadir a grupos.
-5. Habilitar Temporary Access Pass en la política de métodos de autenticación (vida 8 horas, un uso) y una directiva de acceso condicional que permita registrar métodos con TAP.
-
-**Fase 4. Pruebas y producción**
-
-1. Dar de alta tres personas ficticias de departamentos distintos y verificar cuenta, OU, grupos, licencia, buzón y TAP al responsable.
-2. Revisar el informe de aprovisionamiento y corregir los mapeos.
-3. Pasar a producción por fases: primero un centro, luego todos.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Agente en Teams para el responsable: responde qué accesos tendrá la nueva persona, cuándo estará lista la cuenta y cómo pedir accesos extra.
-2. El agente compara la matriz de accesos con lo que tienen otros del mismo puesto y propone ajustes a la matriz.
-
-### B3.4 Qué se necesita
-
-- Servidor Windows con el agente de aprovisionamiento de Entra.
-- Graph para la carga por API: SynchronizationData-User.Upload.
-- Rol Hybrid Identity Administrator para configurar el aprovisionamiento.
-- Grupos dinámicos (P1).
-- Licencia: P1 para el aprovisionamiento entrante; Microsoft Entra ID Governance para Lifecycle Workflows.
-
-### B3.5 Problema
-
-Hoy una incorporación suele empezar con un correo o un ticket incompleto, una cuenta creada a mano copiando los grupos de un compañero y una contraseña inicial enviada por un canal poco recomendable. El resultado es una persona que llega y no puede trabajar, accesos que dependen de a quién se copió y un equipo de identidad que dedica horas a una tarea idéntica cada semana.
-
-### B3.6 Solución propuesta
-
-1. Disparador: el alta en el sistema de RR. HH. (idealmente con aprovisionamiento entrante desde RR. HH. hacia AD) o, en su defecto, un formulario estructurado.
-2. En AD, mediante Hybrid Runbook Worker: crear la cuenta en la OU correcta con nombre, departamento, puesto, manager y ubicación normalizados.
-3. Esperar a la sincronización y, en Entra, incorporar a la persona a los grupos de su perfil, mejor si son grupos dinámicos basados en departamento y puesto, que asignan licencias y accesos.
-4. Generar un Temporary Access Pass válido para el día de incorporación.
-5. Enviar al manager el resumen y las instrucciones de bienvenida, incluido el TAP por un canal seguro.
-6. Verificar al final del primer día que la persona ha registrado MFA o passkey y avisar si no.
-
-Con Microsoft Entra ID Governance, los Lifecycle Workflows de tipo "joiner" generan el TAP y envían el correo de bienvenida sin código propio.
-
-### B3.7 Automatización frente a agentización
-
-La creación de la cuenta y la asignación por perfil son automatización de nivel 4: pasos definidos con una fuente fiable. El agente interviene en lo que no está definido (nivel 3): un puesto sin perfil de acceso, datos incoherentes de RR. HH. o dudas del manager. Propone los accesos comparando con compañeros del mismo equipo y espera la confirmación del manager.
-
-### B3.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Cuenta de AD delegada | Crear usuarios solo en las OU de empleados | Fuente de autoridad híbrida |
-| `UserAuthenticationMethod.ReadWrite.All` (aplicación) | Crear el Temporary Access Pass | Primer acceso sin contraseña |
-| `GroupMember.ReadWrite.All` (aplicación) | Solo si no se usan grupos dinámicos | Asignar accesos de perfil |
-| `User.Read.All` (aplicación) | Verificar la cuenta sincronizada | Continuar el flujo en Entra |
-| Licencia de Entra ID | P1 para grupos dinámicos; ID Governance para Lifecycle Workflows | Elegir entre construir o usar el producto |
-
-### B3.9 Riesgos
-
-- **TAP interceptado**: quien lo tenga puede registrar sus propios métodos. Mitigación: validez corta, de un solo uso y entrega en persona o por canal verificado.
-- **Perfiles de acceso demasiado amplios** por comodidad. Mitigación: revisión de perfiles con cada área y caducidad en los accesos especiales.
-- **Datos de RR. HH. de baja calidad**. Mitigación: validaciones antes de crear nada y la iniciativa 16.
-
-### B3.10 Valor
-
-- Productividad desde el primer minuto y mejor primera impresión del nuevo empleado.
-- Accesos coherentes por perfil, base de cualquier modelo de mínimo privilegio.
-- Incorporación sin contraseñas, que facilita adoptar passkeys en toda la organización.
-
-## B4. Iniciativa: Cambios de puesto (n.º 15 del catálogo)
+## B4. Iniciativa: Cambios de puesto (n.º 12 del catálogo)
 
 Cuando cambia el departamento o el puesto de una persona, el flujo añade los accesos del nuevo perfil y pide al manager anterior que confirme qué accesos antiguos se retiran, con un plazo de transición.
 
@@ -420,201 +393,19 @@ Detectar el cambio y calcular la diferencia es automatización (nivel 2). Decidi
 - Respuesta directa a un hallazgo habitual de auditoría.
 - Accesos que reflejan el puesto real de cada persona.
 
-## B5. Iniciativa: Calidad de los datos del directorio (n.º 16 del catálogo)
-
-Una revisión semanal detecta atributos vacíos, incoherentes o fuera de catálogo en los usuarios (manager, departamento, puesto, ubicación, teléfono) y propone la corrección a quien puede validarla, aplicándola en AD.
-
-### B5.1 Qué hace y para qué sirve
-
-Cada semana se revisan los atributos de todos los usuarios: manager vacío o que apunta a alguien deshabilitado, departamento, puesto o ubicación vacíos o con valores fuera del catálogo, teléfonos con formato incorrecto, nombres con mayúsculas incoherentes. Cada responsable recibe la lista de su equipo para corregir, o se corrige en origen si los datos vienen de RR. HH. Sirve porque casi todas las demás iniciativas dependen de estos datos: sin manager no hay a quién escalar, sin departamento no funcionan los grupos dinámicos ni el acceso por perfil, y sin ubicación de uso fallan las licencias.
-
-### B5.2 Cómo se podría agentizar
-
-El agente hace de documentalista paciente. Propone el valor correcto para cada atributo erróneo a partir de otras fuentes: el manager probable según el organigrama y los compañeros de grupo, el departamento normalizado a partir de variantes («RRHH», «Recursos humanos», «HR»), la ubicación a partir de la oficina asignada. Agrupa las correcciones en un lote que un responsable revisa y aprueba de una vez, y como los usuarios son sincronizados, el cambio se aplica en AD.
-
-### B5.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparación**
-
-1. Completar la plataforma base con Hybrid Runbook Worker (la lectura de AD no necesita permisos especiales) y conceder a la identidad administrada `User.Read.All` y `Domain.Read.All`.
-2. Pedir a RR. HH. el catálogo oficial de departamentos, puestos y centros, y guardarlo como JSON en la Storage Account.
-3. Acordar con RR. HH. quién corrige cada atributo y en qué sistema (casi siempre en el de RR. HH. o en AD, nunca en Entra para cuentas sincronizadas).
-
-**Fase 2. Runbook en AD**
-
-1. Crear el runbook `Test-CalidadDatosAD` para ejecutarse en el Hybrid Worker.
-2. Leer los usuarios activos: `Get-ADUser -Filter 'Enabled -eq $true' -SearchBase <OU usuarios> -Properties department,title,manager,employeeID,mail,proxyAddresses,userPrincipalName,company,physicalDeliveryOfficeName`.
-3. Regla 1: manager vacío.
-4. Regla 2: manager deshabilitado (comprobar con `Get-ADUser <manager> -Properties Enabled`).
-5. Regla 3: departamento, puesto o centro fuera del catálogo.
-6. Regla 4: `employeeID` vacío o duplicado (agrupar con `Group-Object employeeID`).
-7. Regla 5: sufijo del UPN que no está entre los dominios verificados de Entra (`Get-MgDomain` desde la parte de nube).
-8. Regla 6: `mail` que no aparece como `SMTP:` principal en `proxyAddresses`.
-9. Regla 7: bucles de manager (A es manager de B y B de A).
-
-**Fase 3. Comprobaciones en Entra**
-
-1. `Get-MgUser -All -Property id,userPrincipalName,onPremisesProvisioningErrors,onPremisesSyncEnabled` y filtrar los que tienen errores de aprovisionamiento.
-2. Cruzar con los resultados de AD para tener una sola fila por persona.
-
-**Fase 4. Informe y corrección**
-
-1. Generar un CSV con persona, regla incumplida, valor actual y valor esperado cuando se conoce.
-2. Subirlo a blob y enviar a cada responsable de datos solo sus filas.
-3. Medir cada semana el número de incidencias por regla para ver la tendencia.
-4. Programar el runbook cada lunes.
-
-**Fase 5. Capa de agente (opcional)**
-
-1. Si RR. HH. puede exportar sus datos, pasar a Azure OpenAI la fila de AD y la de RR. HH. para que proponga el valor correcto y redacte la petición de cambio.
-2. Para departamentos mal escritos, pedir al modelo la correspondencia con el catálogo (por ejemplo, «Finanzas y Control» con «Finanzas»).
-
-### B5.4 Qué se necesita
-
-- Hybrid Runbook Worker (solo lectura en AD).
-- Automation Account con identidad administrada y Graph User.Read.All y Domain.Read.All.
-- Storage Account para los informes.
-- Licencia: Entra ID Free.
-
-### B5.5 Problema
-
-Casi todas las automatizaciones dependen de que los datos del directorio sean correctos: sin manager no hay a quién escalar ni quién aprueba, sin departamento fiable no funcionan los grupos dinámicos ni los perfiles de acceso, y sin ubicación de uso fallan las licencias. Con los años, los atributos se degradan: managers que se fueron, departamentos escritos de cinco maneras, campos vacíos. Nadie es dueño de esa calidad y se corrige caso a caso cuando algo falla.
-
-### B5.6 Solución propuesta
-
-1. Definir el catálogo de valores válidos para departamento, puesto, oficina y país, idealmente alineado con RR. HH.
-2. Cada semana, el runbook revisa todos los usuarios y señala: manager vacío o deshabilitado, valores fuera de catálogo, campos obligatorios vacíos y formatos incorrectos.
-3. Propone el valor correcto cuando es deducible (por ejemplo, normalizar «RRHH» a «Recursos Humanos»).
-4. Envía a cada responsable de área un lote con las correcciones de su equipo para aprobar.
-5. Aplica en AD las correcciones aprobadas mediante Hybrid Runbook Worker y deja que Entra Connect las sincronice.
-6. Publica un indicador de calidad del directorio (porcentaje de usuarios con datos completos y válidos).
-
-### B5.7 Automatización frente a agentización
-
-Las validaciones son reglas fijas (nivel 1). El agente es especialmente útil para proponer correcciones que no son una simple regla (nivel 3): deducir el manager probable a partir de los grupos y del organigrama, reconocer variantes de un mismo departamento, o detectar que una persona tiene un puesto que no encaja con su departamento. Las correcciones se aplican por lotes aprobados por una persona.
-
-### B5.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| `User.Read.All` (aplicación) | Atributos de todos los usuarios | Detectar errores |
-| Cuenta de AD delegada | Escritura solo en los atributos acordados de las OU de empleados | Corregir en la fuente de autoridad |
-| `Mail.Send` acotado | Mismo buzón remitente | Enviar los lotes |
-| Licencia de Entra ID | Free | Atributos visibles en cualquier edición |
-
-### B5.9 Riesgos
-
-- **Corregir en Entra lo que AD sobrescribe**. Mitigación: aplicar siempre en AD para usuarios sincronizados.
-- **Conflicto con RR. HH.** si el sistema de nómina es la fuente real de esos datos. Mitigación: acordar qué sistema manda en cada atributo.
-- **Propuestas erróneas de manager**. Mitigación: aprobación por el responsable del área.
-
-### B5.10 Valor
-
-- Cimientos fiables para el resto de iniciativas, en especial la 2, la 6, la 14 y la 15.
-- Mejores búsquedas en el directorio y organigramas correctos en Teams y Outlook.
-- Un indicador de calidad que se puede seguir y mostrar.
-
-## B6. Iniciativa: Cuentas no personales: servicio, compartidas y buzones (n.º 44 del catálogo)
-
-Inventaría las cuentas de usuario que no corresponden a una persona (cuentas de servicio, cuentas compartidas, buzones compartidos y de sala con inicio de sesión habilitado), les asigna un responsable y bloquea el inicio de sesión donde no hace falta.
-
-### B6.1 Qué hace y para qué sirve
-
-En todo directorio hay cuentas de usuario que no son personas: la cuenta del escáner, la de una integración antigua, la cuenta "recepcion" que usan cinco personas, los buzones compartidos y de sala que se crearon con inicio de sesión habilitado. Escapan a los procesos de altas y bajas, a menudo están excluidas de MFA y nadie revisa sus contraseñas. Esta iniciativa las identifica, las etiqueta, les asigna un responsable, bloquea el inicio de sesión de los buzones que no lo necesitan y propone sustituir las cuentas de servicio por identidades administradas o service principals. Sirve para cerrar una de las puertas más usadas por los atacantes: cuentas con contraseña fija, sin MFA y sin dueño.
-
-### B6.2 Cómo se podría agentizar
-
-El agente clasifica cada cuenta dudosa a partir de su nombre, sus inicios de sesión (interactivos o no, desde qué equipos y aplicaciones) y sus pertenencias, y pregunta al posible responsable qué uso tiene. Propone el destino de cada cuenta: bloquear, convertir, mantener con controles o eliminar. Las acciones las aprueba una persona.
-
-### B6.3 Pasos para hacerlo realidad
-
-**Fase 1. Preparar la plataforma**
-
-1. Reutilizar la plataforma común (sección Plataforma base).
-2. Conceder a la identidad administrada User.Read.All y AuditLog.Read.All; para Exchange Online, el rol View-Only Recipients y el permiso Exchange.ManageAsApp.
-3. Definir cómo se marca una cuenta no personal: atributo de seguridad personalizado (por ejemplo `TipoCuenta = Servicio | Compartida | Recurso`) o, en AD, `extensionAttribute` sincronizado.
-
-**Fase 2. Buzones con inicio de sesión habilitado**
-
-1. `Connect-ExchangeOnline -ManagedIdentity -Organization {dominio}` y `Get-EXOMailbox -RecipientTypeDetails SharedMailbox,RoomMailbox,EquipmentMailbox -ResultSize Unlimited`.
-2. Cruzar con `Get-MgUser -UserId {id} -Property accountEnabled,signInActivity`.
-3. Proponer el bloqueo de los que tienen `accountEnabled` true; si son sincronizados, deshabilitarlos en AD.
-
-**Fase 3. Cuentas de servicio y compartidas**
-
-1. Candidatas: cuentas sin `employeeId` ni `manager`, nombres con patrones (svc, srv, test, admin, scan), solo inicios de sesión no interactivos o desde muchos equipos distintos.
-2. Consulta KQL en SigninLogs por cuenta: aplicaciones, equipos, IP y si se completa MFA.
-3. Enviar al posible responsable (por departamento o por quien la creó) una pregunta: para qué se usa y quién responde por ella.
-
-**Fase 4. Destino de cada cuenta**
-
-1. Integraciones: sustituir por service principal o identidad administrada (iniciativa A8) y deshabilitar la cuenta.
-2. Cuentas compartidas por personas: sustituir por cuentas personales con acceso delegado o por un buzón compartido.
-3. Cuentas que deben seguir: etiquetarlas, asignar patrocinador, restringirlas con acceso condicional (ubicación, dispositivo) e incluirlas en la revisión trimestral.
-4. Cuentas sin responsable ni uso en 90 días: deshabilitar y eliminar con el procedimiento de la iniciativa B1.
-
-**Fase 5. Capa de agente**
-
-1. El agente clasifica las cuentas dudosas y explica por qué cree que no son personales.
-2. Propone el destino de cada una; las acciones se aprueban de una en una o por lotes revisados.
-
-### B6.4 Qué se necesita
-
-- Automation Account (PowerShell 7.4) con identidad administrada de sistema.
-- Graph: User.Read.All, AuditLog.Read.All; User.EnableDisableAccount.All solo para bloquear cuentas en la nube.
-- Exchange Online: rol View-Only Recipients para la identidad administrada.
-- Hybrid Runbook Worker para las cuentas sincronizadas.
-- Licencia: Free; P1 para signInActivity y acceso condicional.
-
-### B6.5 Problema
-
-Las cuentas que no son personas no tienen jefe que avise de su baja ni persona que complete MFA. Por eso se excluyen de las directivas, conservan contraseñas antiguas y se olvidan. Son el objetivo preferido de los ataques de password spray.
-
-### B6.6 Solución propuesta
-
-1. Bloquear el inicio de sesión de los buzones compartidos, de sala y de equipo.
-2. Identificar las cuentas de servicio y compartidas por sus patrones de uso.
-3. Asignar responsable y decidir el destino de cada una.
-4. Etiquetar y proteger con acceso condicional las que deban seguir.
-
-### B6.7 Automatización frente a agentización
-
-El bloqueo de buzones es automatización con aprobación (nivel 3). La clasificación de cuentas dudosas es agentizable, porque exige interpretar nombres, usos y contexto.
-
-### B6.8 Permisos y licencias
-
-| Elemento | Detalle | Motivo |
-| --- | --- | --- |
-| Graph User.Read.All, AuditLog.Read.All | Lectura de usuarios e inicios de sesión | Inventario |
-| Exchange View-Only Recipients | Lectura de buzones | Buzones compartidos |
-| Graph User.EnableDisableAccount.All | Identidad separada | Bloquear cuentas en la nube |
-| Licencias | Free; P1 para signInActivity | Uso de cada cuenta |
-
-### B6.9 Riesgos
-
-- **Bloquear una cuenta que usa un proceso crítico**. Mitigación: confirmar con el responsable y deshabilitar antes de borrar.
-- **Falsos positivos**: personas con nombres que parecen de servicio. Mitigación: revisión humana.
-- **Permisos de Exchange**. Mitigación: solo lectura para el inventario.
-
-### B6.10 Valor
-
-- Menos cuentas con contraseña fija y sin MFA.
-- Cada cuenta no personal con responsable.
-- Superficie de ataque reducida.
-
-## B7. Iniciativa: Ausencias prolongadas y recontrataciones (n.º 45 del catálogo)
+## B5. Iniciativa: Ausencias prolongadas y recontrataciones (n.º 13 del catálogo)
 
 Suspende de forma reversible el acceso de quien se ausenta durante meses y, cuando alguien vuelve a la empresa, recupera su cuenta anterior en lugar de crear una duplicada.
 
-### B7.1 Qué hace y para qué sirve
+### B5.1 Qué hace y para qué sirve
 
 Las bajas largas (maternidad, paternidad, excedencias, enfermedad) y las recontrataciones son casos intermedios que los procesos de altas y bajas no cubren bien. Durante una ausencia de meses, la cuenta sigue activa sin que nadie la use, lo que es un riesgo. Y cuando alguien vuelve a la empresa, se suele crear una cuenta nueva, con otro buzón, otro OneDrive y conflictos de nombres. Esta iniciativa recibe la señal de Recursos Humanos, suspende el acceso conservando todo (buzón, licencias, grupos), lo restaura el día de la vuelta y, en las recontrataciones, reactiva la cuenta original. Sirve para reducir riesgo y evitar cuentas duplicadas.
 
-### B7.2 Cómo se podría agentizar
+### B5.2 Cómo se podría agentizar
 
 El agente revisa cada caso con Recursos Humanos cuando los datos no encajan (fechas que cambian, personas con el mismo nombre) y propone si se trata de una recontratación de la misma persona. También informa al responsable de qué accesos se restaurarán y si alguno ya no tiene sentido. Las acciones las aprueba una persona en los casos dudosos.
 
-### B7.3 Pasos para hacerlo realidad
+### B5.3 Pasos para hacerlo realidad
 
 **Fase 1. Señal de Recursos Humanos**
 
@@ -636,7 +427,7 @@ El agente revisa cada caso con Recursos Humanos cuando los datos no encajan (fec
 
 **Fase 4. Recontrataciones**
 
-1. En el proceso de alta (iniciativa B3), antes de crear la cuenta, buscar por `employeeId` en AD, incluida la OU de bajas y la papelera de reciclaje (`Get-ADObject -IncludeDeletedObjects`).
+1. En el proceso de alta (iniciativa B7), antes de crear la cuenta, buscar por `employeeId` en AD, incluida la OU de bajas y la papelera de reciclaje (`Get-ADObject -IncludeDeletedObjects`).
 2. Si existe: restaurar (`Restore-ADObject`), mover a la OU correcta, actualizar atributos del nuevo puesto y quitar los grupos antiguos.
 3. Si la cuenta de la nube se borró hace menos de 30 días, restaurarla desde `Get-MgDirectoryDeletedItemAsUser` para recuperar buzón y OneDrive.
 4. Si se purgó, crear la cuenta nueva y dejar constancia del identificador anterior.
@@ -650,29 +441,29 @@ El agente revisa cada caso con Recursos Humanos cuando los datos no encajan (fec
 1. El agente revisa los casos con datos contradictorios y propone qué hacer.
 2. Informa al responsable de los accesos que se restaurarán.
 
-### B7.4 Qué se necesita
+### B5.4 Qué se necesita
 
 - Hybrid Runbook Worker en un servidor unido al dominio, con permisos delegados solo en las OU de usuarios.
 - Graph: User.Read.All, User.RevokeSessions.All; UserAuthenticationMethod.ReadWrite.All para crear TAP.
 - Atributo de ausencia mantenido por Recursos Humanos.
 - Licencia: P1; Microsoft Entra ID Governance para Lifecycle Workflows.
 
-### B7.5 Problema
+### B5.5 Problema
 
 Las cuentas de personas ausentes durante meses quedan activas sin vigilancia, y cada recontratación genera una cuenta duplicada, con datos dispersos y conflictos de correo. Hoy ambas cosas se gestionan a mano, cuando alguien se acuerda.
 
-### B7.6 Solución propuesta
+### B5.6 Solución propuesta
 
 1. Recibir la señal de ausencia de Recursos Humanos.
 2. Suspender el acceso conservando todo.
 3. Restaurar el acceso el día de la vuelta.
 4. Reutilizar la cuenta original en las recontrataciones.
 
-### B7.7 Automatización frente a agentización
+### B5.7 Automatización frente a agentización
 
 La suspensión y la vuelta son automatización (nivel 4, porque son reversibles y vienen de una fuente fiable). La identificación de recontrataciones dudosas es agentizable.
 
-### B7.8 Permisos y licencias
+### B5.8 Permisos y licencias
 
 | Elemento | Detalle | Motivo |
 | --- | --- | --- |
@@ -681,17 +472,226 @@ La suspensión y la vuelta son automatización (nivel 4, porque son reversibles 
 | Graph UserAuthenticationMethod.ReadWrite.All | Solo TAP | Vuelta |
 | Licencias | P1; ID Governance opcional | Flujos |
 
-### B7.9 Riesgos
+### B5.9 Riesgos
 
 - **Datos de Recursos Humanos erróneos**. Mitigación: aviso previo al responsable y vuelta atrás sencilla.
 - **Confundir personas con el mismo nombre**. Mitigación: casar siempre por employeeId.
 - **Licencias ocupadas durante la ausencia**. Mitigación: decisión explícita de Recursos Humanos para ausencias muy largas.
 
-### B7.10 Valor
+### B5.10 Valor
 
 - Menos cuentas activas sin uso.
 - Sin cuentas duplicadas por recontratación.
 - Vuelta al trabajo sin incidencias el primer día.
+
+## B6. Iniciativa: Bajas de empleados (n.º 14 del catálogo)
+
+Cuando RR. HH. registra una baja, un flujo único deshabilita la cuenta en AD, revoca las sesiones en Entra, retira grupos, roles y licencias, y entrega el buzón y los archivos al manager, todo con registro de cada paso.
+
+### B6.1 Qué hace y para qué sirve
+
+Cuando RR. HH. registra una baja, un flujo único ejecuta todos los pasos que hoy se hacen a mano y por separado. En AD deshabilita la cuenta, la mueve a la OU de bajas y anota la fecha. En Entra revoca todas las sesiones para cortar el acceso al momento, sin esperar a la sincronización, y retira grupos cloud, roles y licencias. Además detecta lo que el usuario poseía (aplicaciones, grupos, equipos de Teams) y lo reasigna a su manager, al que envía un resumen de lo hecho. Sirve para garantizar que nadie conserva acceso después de irse, que es un requisito de cualquier auditoría, y para recuperar licencias el mismo día.
+
+### B6.2 Cómo se podría agentizar
+
+La mayor parte del flujo es automatización pura y conviene que lo sea, porque los pasos están definidos. El agente se reserva para las excepciones, que son las que hoy consumen tiempo. Si el usuario era owner único de una aplicación crítica, el agente propone a quién transferirla según quién la usa. Si la baja parece un cambio de puesto (la misma persona aparece con otro contrato), lo señala antes de deshabilitar nada. Si el manager tiene dudas sobre el buzón o los archivos, el agente le explica las opciones (convertir en buzón compartido, conservar, exportar) y registra su decisión.
+
+### B6.3 Pasos para hacerlo realidad
+
+**Fase 1. Preparación**
+
+1. Acordar con RR. HH. el disparador: fecha de baja en la herramienta de RR. HH. y cómo llega a AD (atributo `employeeLeaveDateTime` o un campo propio sincronizado como extensión).
+2. Redactar la lista de comprobación de bajas con todos los sistemas implicados: AD, Entra, Exchange, OneDrive, Teams, licencias, roles, dispositivos, apps con cuentas propias.
+3. Completar la plataforma base: Automation Account, Hybrid Runbook Worker y Storage Account.
+4. Conceder a la identidad administrada: `User.ReadWrite.All`, `User.RevokeSessions.All`, `GroupMember.ReadWrite.All`, `RoleManagement.ReadWrite.Directory` y `UserAuthenticationMethod.ReadWrite.All`.
+5. Para Exchange Online: conceder el permiso de aplicación `Exchange.ManageAsApp` (API Office 365 Exchange Online) a la identidad administrada y asignarle en Entra el rol Exchange Recipient Administrator.
+6. En AD, delegar a la cuenta del Hybrid Worker en las OU de usuarios: deshabilitar cuentas, restablecer contraseñas, modificar la pertenencia a grupos y mover objetos.
+7. Crear la OU `Usuarios-Bajas` y la tabla `Bajas` en la Storage Account.
+
+**Fase 2. Runbook de bajas (orquestador)**
+
+1. Crear el runbook `Invoke-BajaEmpleado` con parámetros `UserPrincipalName`, `FechaBaja` y `Responsable`.
+2. Paso 1, en la nube y de inmediato: `Revoke-MgUserSignInSession -UserId <upn>` para invalidar los tokens de actualización.
+3. Paso 2, en AD (en el Hybrid Worker): `Disable-ADAccount`, `Set-ADAccountPassword -Reset` con una contraseña aleatoria larga, y guardar en la tabla la lista de grupos con `Get-ADPrincipalGroupMembership` antes de quitarlos.
+4. Paso 3: quitar los grupos de AD con `Remove-ADGroupMember` (salvo Domain Users) y mover la cuenta con `Move-ADObject` a `Usuarios-Bajas`.
+5. Paso 4: forzar la sincronización con `Start-ADSyncSyncCycle -PolicyType Delta` en el servidor de Entra Connect.
+6. Paso 5, en Entra: quitar los grupos solo de nube con `Remove-MgGroupMemberByRef`.
+7. Paso 6: listar y quitar roles de Entra con `Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '<id>'"` y `Remove-MgRoleManagementDirectoryRoleAssignment`; cancelar también las elegibilidades de PIM.
+8. Paso 7: borrar los métodos de autenticación (Authenticator, teléfono, FIDO2) con los cmdlets `Remove-MgUserAuthentication*Method`.
+9. Paso 8, Exchange: `Connect-ExchangeOnline -ManagedIdentity -Organization <tenant>.onmicrosoft.com`, `Set-Mailbox -Identity <upn> -Type Shared`, `Add-MailboxPermission -User <responsable> -AccessRights FullAccess` y respuesta automática con `Set-MailboxAutoReplyConfiguration`.
+10. Paso 9, OneDrive: dar acceso al responsable con `Set-SPOUser -Site <url OneDrive> -LoginName <responsable> -IsSiteCollectionAdmin $true` (módulo SharePoint Online con un certificado, o la API de Graph).
+11. Paso 10: quitar licencias directas con `Set-MgUserLicense -RemoveLicenses`, una vez convertido el buzón (las de grupo caen al salir de los grupos).
+12. Paso 11: dispositivos del usuario (`Get-MgUserOwnedDevice`); para los corporativos, abrir tarea de retirada o borrado remoto en Intune.
+13. Registrar cada paso con su resultado en la tabla `Bajas` y, si alguno falla, seguir con los demás y marcar la baja como incompleta.
+14. Enviar al responsable y a RR. HH. un resumen con lo hecho y lo pendiente.
+
+**Fase 3. Disparador**
+
+1. Opción nativa: Lifecycle Workflows, plantilla «Offboard an employee», con desencadenador `employeeLeaveDateTime` y tareas nativas (deshabilitar, quitar grupos, quitar licencias); añadir el runbook como extensión personalizada (Logic App) para lo que no cubren.
+2. Opción sin ID Governance: runbook diario que busca en AD con `Get-ADUser -Filter` las cuentas cuya fecha de baja es hoy y llama al orquestador.
+3. Bajas urgentes (despido): un formulario o botón en Teams que llama al runbook por webhook con aprobación de RR. HH.
+
+**Fase 4. Pruebas y producción**
+
+1. Probar con una cuenta de prueba completa (buzón, OneDrive, grupos, rol, dispositivo).
+2. Verificar a los 5 minutos que la cuenta no puede iniciar sesión en ningún servicio.
+3. Documentar la reversión: reactivar en AD, restaurar grupos desde la tabla y reconvertir el buzón.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Antes de ejecutar, pedir a Azure OpenAI un análisis de lo que la persona deja: apps de las que es owner, grupos y equipos que administra, buzones compartidos, flujos de Power Automate.
+2. Incluir en el resumen al responsable una lista de traspasos sugeridos para cada elemento.
+
+### B6.4 Qué se necesita
+
+- Automation Account con identidad administrada y Hybrid Runbook Worker con permisos delegados en las OU necesarias.
+- Graph: User.ReadWrite.All, User.RevokeSessions.All, GroupMember.ReadWrite.All, RoleManagement.ReadWrite.Directory, UserAuthenticationMethod.ReadWrite.All.
+- Exchange Online: permiso Exchange.ManageAsApp y rol Exchange Recipient Administrator para la identidad administrada.
+- Storage Account o Log Analytics para la trazabilidad.
+- Licencia: Free con runbooks; Microsoft Entra ID Governance para Lifecycle Workflows.
+
+### B6.5 Problema
+
+Hoy una baja suele ser una lista de comprobación manual repartida entre varias personas: deshabilitar en AD, esperar a la sincronización, quitar licencias, convertir el buzón, revisar si era owner de algo. Cualquier paso olvidado deja una cuenta con acceso o una licencia pagada. Además, deshabilitar en AD no cierra de inmediato las sesiones abiertas en la nube.
+
+### B6.6 Solución propuesta
+
+1. Disparador: una fecha de baja en el sistema de RR. HH. o en el atributo `employeeLeaveDateTime`, o en su defecto un ticket de baja.
+2. En AD, mediante Hybrid Runbook Worker: deshabilitar la cuenta, moverla a la OU de bajas y anotar la fecha.
+3. En Entra: revocar todas las sesiones y tokens de actualización para que el acceso se corte al momento.
+4. Retirar pertenencia a grupos cloud, asignaciones de roles y licencias (respetando la conversión del buzón a compartido si procede).
+5. Detectar lo que el usuario poseía (apps, grupos, equipos) y reasignarlo al manager, enlazando con las iniciativas 1 y 28.
+6. Enviar al manager un resumen de lo hecho y de lo que necesita su decisión.
+
+Con Microsoft Entra ID Governance, los Lifecycle Workflows de tipo "leaver" cubren buena parte de estos pasos sin código propio.
+
+### B6.7 Automatización frente a agentización
+
+El flujo de baja es automatización de nivel 4 (actuar): los pasos están definidos, son reversibles en las primeras semanas y los dispara una fuente fiable. El agente aporta en las excepciones: un usuario que era owner único de una app crítica, o una baja que en realidad es un cambio de puesto. En esos casos propone qué hacer y espera aprobación.
+
+### B6.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Cuenta de AD delegada | Deshabilitar y mover usuarios en las OU de empleados | Fuente de autoridad híbrida |
+| `User.RevokeSessions.All` (aplicación) | Revocar sesiones | Cortar el acceso en la nube al momento |
+| `GroupMember.ReadWrite.All` (aplicación) | Retirar pertenencias a grupos cloud | Quitar accesos heredados |
+| `LicenseAssignment.ReadWrite.All` (aplicación) | Retirar licencias directas | Recuperar coste |
+| `User-LifeCycleInfo.ReadWrite.All` (aplicación) | Leer y escribir la fecha de baja | Disparador del flujo |
+| Licencia de Entra ID | Free para el runbook propio; ID Governance para Lifecycle Workflows | Elegir entre construir o usar el producto |
+
+### B6.9 Riesgos
+
+- **Baja disparada por error** (fecha mal introducida en RR. HH.). Mitigación: confirmación del manager 24 horas antes y deshabilitar en lugar de borrar.
+- **Permisos de escritura amplios** en la identidad del flujo. Mitigación: identidad dedicada y unidades administrativas para acotar a empleados estándar, excluyendo administradores.
+- **Integración con RR. HH. inexistente**. Mitigación: empezar con el ticket de baja como disparador.
+
+### B6.10 Valor
+
+- Cierre de acceso inmediato y completo, requisito habitual de cualquier auditoría.
+- Horas de trabajo manual ahorradas en cada baja.
+- Licencias recuperadas el mismo día.
+
+## B7. Iniciativa: Altas de empleados (n.º 15 del catálogo)
+
+Un flujo único crea la cuenta en AD a partir de los datos de RR. HH., le asigna en Entra los grupos y licencias de su perfil y le entrega un Temporary Access Pass para que registre su MFA el primer día sin contraseñas de por medio.
+
+### B7.1 Qué hace y para qué sirve
+
+Cuando RR. HH. registra una incorporación, un flujo crea la cuenta en AD en la OU correcta con todos sus atributos (departamento, puesto, manager, ubicación), espera a que se sincronice y en Entra la añade a los grupos que corresponden a su perfil, lo que asigna licencias y accesos. Genera un Temporary Access Pass para que el primer día registre su MFA o su passkey sin conocer ninguna contraseña, y envía al manager las instrucciones de bienvenida. Sirve para que la persona sea productiva desde el primer minuto, para que los accesos iniciales sean coherentes en lugar de copiados de un compañero, y para quitar al equipo de identidad la creación manual de cuentas.
+
+### B7.2 Cómo se podría agentizar
+
+El agente ayuda donde la información de RR. HH. es incompleta o ambigua. Si el puesto no encaja con ningún perfil de acceso definido, compara con personas del mismo departamento y propone un conjunto de grupos razonado («las otras cuatro personas de Tesorería tienen acceso a la app de pagos y a la carpeta de cierres») para que el manager lo confirme. Detecta incoherencias antes de crear nada: un manager que ya no está en la empresa, una fecha de incorporación pasada, un nombre que choca con una cuenta existente. Y puede responder al nuevo empleado sus dudas de acceso el primer día.
+
+### B7.3 Pasos para hacerlo realidad
+
+**Fase 1. Diseño**
+
+1. Acordar con RR. HH. qué sistema es la fuente de autoridad y qué datos envía: employeeId, nombre, apellidos, departamento, puesto, manager (su employeeId), centro, fecha de incorporación y tipo de contrato.
+2. Definir la regla de nombres: formato de `sAMAccountName`, UPN y correo, y cómo resolver duplicados (por ejemplo, añadir la inicial del segundo apellido).
+3. Definir la OU destino según el centro o el tipo de contrato.
+4. Definir la matriz de accesos base por departamento y puesto (grupos de licencias, grupos de seguridad, listas de distribución).
+
+**Fase 2. Aprovisionamiento entrante**
+
+1. Si RR. HH. es Workday o SuccessFactors: en Entra, Enterprise applications, añadir la app de aprovisionamiento a AD correspondiente.
+2. Si no: crear la app «API-driven provisioning to on-premises Active Directory» desde la galería.
+3. Instalar el agente de aprovisionamiento de Entra en dos servidores Windows unidos al dominio (alta disponibilidad) y registrarlo con una cuenta Hybrid Identity Administrator; elegir la gMSA que crea el asistente.
+4. Dar a la gMSA del agente permisos de creación de usuarios en las OU destino.
+5. En la app, configurar la conexión al dominio y las OU, y los mapeos: `employeeId` como atributo de coincidencia, `givenName`, `sn`, `department`, `title`, `manager` (por referencia), `employeeHireDate`, `company`, `physicalDeliveryOfficeName`.
+6. Crear expresiones para el `sAMAccountName` y el UPN con las funciones `SelectUniqueValue`, `NormalizeDiacritics`, `Replace` y `Join`.
+7. Definir el `parentDistinguishedName` con `Switch` según el centro.
+8. Para la opción por API: registrar una app o identidad administrada con `SynchronizationData-User.Upload`, y que el proceso de RR. HH. (o un runbook que lea un CSV) envíe la carga SCIM a `POST /servicePrincipals/{id}/synchronization/jobs/{jobId}/bulkUpload`.
+9. Probar con «Provision on demand» para un usuario de prueba y revisar los registros de aprovisionamiento.
+
+**Fase 3. Accesos de día uno**
+
+1. Crear grupos dinámicos en Entra por departamento (`user.department -eq "Finanzas"`) y asignarles licencias y apps.
+2. Para accesos en AD, crear grupos que el runbook de altas rellene según la matriz.
+3. Activar Lifecycle Workflows, plantilla «Onboard pre-hire employee»: tarea «Generate Temporary Access Pass and send via email to user's manager» unos días antes de `employeeHireDate`.
+4. Plantilla «Onboard new hire employee» el día de entrada: correo de bienvenida y añadir a grupos.
+5. Habilitar Temporary Access Pass en la política de métodos de autenticación (vida 8 horas, un uso) y una directiva de acceso condicional que permita registrar métodos con TAP.
+
+**Fase 4. Pruebas y producción**
+
+1. Dar de alta tres personas ficticias de departamentos distintos y verificar cuenta, OU, grupos, licencia, buzón y TAP al responsable.
+2. Revisar el informe de aprovisionamiento y corregir los mapeos.
+3. Pasar a producción por fases: primero un centro, luego todos.
+
+**Fase 5. Capa de agente (opcional)**
+
+1. Agente en Teams para el responsable: responde qué accesos tendrá la nueva persona, cuándo estará lista la cuenta y cómo pedir accesos extra.
+2. El agente compara la matriz de accesos con lo que tienen otros del mismo puesto y propone ajustes a la matriz.
+
+### B7.4 Qué se necesita
+
+- Servidor Windows con el agente de aprovisionamiento de Entra.
+- Graph para la carga por API: SynchronizationData-User.Upload.
+- Rol Hybrid Identity Administrator para configurar el aprovisionamiento.
+- Grupos dinámicos (P1).
+- Licencia: P1 para el aprovisionamiento entrante; Microsoft Entra ID Governance para Lifecycle Workflows.
+
+### B7.5 Problema
+
+Hoy una incorporación suele empezar con un correo o un ticket incompleto, una cuenta creada a mano copiando los grupos de un compañero y una contraseña inicial enviada por un canal poco recomendable. El resultado es una persona que llega y no puede trabajar, accesos que dependen de a quién se copió y un equipo de identidad que dedica horas a una tarea idéntica cada semana.
+
+### B7.6 Solución propuesta
+
+1. Disparador: el alta en el sistema de RR. HH. (idealmente con aprovisionamiento entrante desde RR. HH. hacia AD) o, en su defecto, un formulario estructurado.
+2. En AD, mediante Hybrid Runbook Worker: crear la cuenta en la OU correcta con nombre, departamento, puesto, manager y ubicación normalizados.
+3. Esperar a la sincronización y, en Entra, incorporar a la persona a los grupos de su perfil, mejor si son grupos dinámicos basados en departamento y puesto, que asignan licencias y accesos.
+4. Generar un Temporary Access Pass válido para el día de incorporación.
+5. Enviar al manager el resumen y las instrucciones de bienvenida, incluido el TAP por un canal seguro.
+6. Verificar al final del primer día que la persona ha registrado MFA o passkey y avisar si no.
+
+Con Microsoft Entra ID Governance, los Lifecycle Workflows de tipo "joiner" generan el TAP y envían el correo de bienvenida sin código propio.
+
+### B7.7 Automatización frente a agentización
+
+La creación de la cuenta y la asignación por perfil son automatización de nivel 4: pasos definidos con una fuente fiable. El agente interviene en lo que no está definido (nivel 3): un puesto sin perfil de acceso, datos incoherentes de RR. HH. o dudas del manager. Propone los accesos comparando con compañeros del mismo equipo y espera la confirmación del manager.
+
+### B7.8 Permisos y licencias
+
+| Elemento | Detalle | Motivo |
+| --- | --- | --- |
+| Cuenta de AD delegada | Crear usuarios solo en las OU de empleados | Fuente de autoridad híbrida |
+| `UserAuthenticationMethod.ReadWrite.All` (aplicación) | Crear el Temporary Access Pass | Primer acceso sin contraseña |
+| `GroupMember.ReadWrite.All` (aplicación) | Solo si no se usan grupos dinámicos | Asignar accesos de perfil |
+| `User.Read.All` (aplicación) | Verificar la cuenta sincronizada | Continuar el flujo en Entra |
+| Licencia de Entra ID | P1 para grupos dinámicos; ID Governance para Lifecycle Workflows | Elegir entre construir o usar el producto |
+
+### B7.9 Riesgos
+
+- **TAP interceptado**: quien lo tenga puede registrar sus propios métodos. Mitigación: validez corta, de un solo uso y entrega en persona o por canal verificado.
+- **Perfiles de acceso demasiado amplios** por comodidad. Mitigación: revisión de perfiles con cada área y caducidad en los accesos especiales.
+- **Datos de RR. HH. de baja calidad**. Mitigación: validaciones antes de crear nada y la iniciativa 9.
+
+### B7.10 Valor
+
+- Productividad desde el primer minuto y mejor primera impresión del nuevo empleado.
+- Accesos coherentes por perfil, base de cualquier modelo de mínimo privilegio.
+- Incorporación sin contraseñas, que facilita adoptar passkeys en toda la organización.
 
 
 ---
