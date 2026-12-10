@@ -9,4 +9,5 @@
 - [F. Protección y respuesta](F-Proteccion)
 - [G. Gobierno y operaciones](G-Gobierno)
 - [H. AD on-premises e híbrido](H-AD-e-hibrido)
+- [I. Microsoft Entra Workload ID (propuesta de Microsoft)](I-Workload-ID)
 - [Reserva](Reserva)
