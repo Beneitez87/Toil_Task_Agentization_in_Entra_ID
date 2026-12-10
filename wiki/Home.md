@@ -13,7 +13,7 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 1. Caducidad de secretos y certificados 🟢 | A. Aplicaciones | Alta | Baja | Avisa a los owners antes de que caduque un secreto o certificado de su aplicación. | Bajo | Alto |
 | 5. Permisos excesivos y apps sin uso 🟢 | A. Aplicaciones | Alta | Media | Informe mensual de apps con permisos peligrosos, consentimientos amplios o sin uso. | Medio | Alto |
 | 10. Cuentas inactivas e invitados 🟢 | B. Ciclo de vida | Alta | Media | Deshabilita usuarios e invitados sin actividad en 90 días tras pedir confirmación. | Medio | Alto |
-| 17. Grupos y Teams sin owner 🟢 | C. Grupos y externos | Alta | Media | Detecta grupos y equipos sin owner y propone uno entre sus miembros activos. | Bajo | Medio |
+| 17. Grupos y Teams sin owner 🟢 | C. Grupos y externos | Alta | Media | Detecta grupos y equipos sin owner y propone uno entre sus miembros internos activos. | Bajo | Medio |
 | 19. Grupos vacíos o sin uso 🟢 | C. Grupos y externos | Alta | Media | Localiza grupos de seguridad vacíos o sin uso y gestiona su retirada. | Bajo | Medio |
 | 20. Dominios e invitaciones B2B 🟢 | C. Grupos y externos | Media | Alta | Controla a qué dominios se invita y detecta invitaciones de riesgo. | Bajo | Medio |
 | 23. Nomenclatura y clasificación 🟢 | C. Grupos y externos | Media | Alta | Aplica una convención de nombres y una clasificación por sensibilidad a los grupos. | Medio | Bajo a medio |
