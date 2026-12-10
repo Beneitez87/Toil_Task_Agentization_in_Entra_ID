@@ -10,6 +10,14 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 
 | Iniciativa | Categoría | Automatización | Agentización | Resumen | Esfuerzo | Valor |
 | --- | --- | --- | --- | --- | --- | --- |
+| 61. Higiene de aplicaciones con las recomendaciones de Entra 🔴 | I. Workload ID | Alta | Media | Usa las recomendaciones de Entra para limpiar apps sin uso, credenciales sin uso y credenciales que caducan. | Bajo | Alto |
+| 62. Descubrimiento de aplicaciones en riesgo 🔴 | I. Workload ID | Alta | Media | Revisa los service principals que ID Protection marca en riesgo y decide sobre cada uno. | Bajo | Alto |
+| 63. Acceso condicional por riesgo en modo report-only 🔴 | I. Workload ID | Alta | Media | Mide qué apps propias se bloquearían por riesgo alto antes de activar el bloqueo. | Bajo | Alto |
+| 64. Bloqueo de aplicaciones fuera de las IP corporativas 🔴 | I. Workload ID | Media | Media | Impide que una app obtenga tokens fuera de las IP autorizadas, aunque se filtre su secreto. | Medio | Muy alto |
+| 65. Bloqueo automático de aplicaciones comprometidas 🔴 | I. Workload ID | Alta | Media | Bloquea sin intervención humana las apps con riesgo alto y ensaya su recuperación. | Medio | Muy alto |
+| 66. Revisión de acceso de aplicaciones con roles de Entra 🔴 | I. Workload ID | Alta | Media | Revisión en PIM de los roles de Entra de las apps, con retirada automática de lo denegado. | Bajo | Alto |
+| 67. Revisión de acceso de identidades administradas con roles de Azure 🔴 | I. Workload ID | Alta | Media | Revisa los roles de Azure de las identidades administradas, que no cubren otros controles. | Medio | Alto |
+| 68. Registros y riesgo de aplicaciones en Microsoft Sentinel 🔴 | I. Workload ID | Alta | Media | Comprueba y completa el envío a Sentinel de los inicios de sesión y el riesgo de las apps. | Bajo | Medio |
 | 1. Caducidad de secretos y certificados 🟢 | A. Aplicaciones | Alta | Baja | Avisa a los owners antes de que caduque un secreto o certificado de su aplicación. | Bajo | Alto |
 | 5. Permisos excesivos y apps sin uso 🟢 | A. Aplicaciones | Alta | Media | Informe mensual de apps con permisos peligrosos, consentimientos amplios o sin uso. | Medio | Alto |
 | 10. Cuentas inactivas e invitados 🟢 | B. Ciclo de vida | Alta | Media | Deshabilita usuarios e invitados sin actividad en 90 días tras pedir confirmación. | Medio | Alto |
@@ -70,16 +78,8 @@ Llamamos toil a la tarea manual, repetitiva, automatizable y que no deja valor d
 | 58. Bloqueos de cuenta en AD | H. AD e híbrido | Alta | Alta | Diagnostica cada bloqueo de cuenta en AD y localiza el origen de los fallos. | Medio | Alto |
 | 59. Grupos privilegiados y cuentas de riesgo en AD | H. AD e híbrido | Alta | Media | Alerta de cambios en grupos privilegiados de AD y de cuentas con configuración de riesgo. | Medio | Muy alto |
 | 60. KRBTGT, LAPS y cuentas de servicio | H. AD e híbrido | Media | Media | Rota KRBTGT, comprueba LAPS y planifica la migración de cuentas de servicio a gMSA. | Medio | Muy alto |
-| 61. Higiene de aplicaciones con las recomendaciones de Entra 🔴 | I. Workload ID | Alta | Media | Usa las recomendaciones de Entra para limpiar apps sin uso, credenciales sin uso y credenciales que caducan. | Bajo | Alto |
-| 62. Descubrimiento de aplicaciones en riesgo 🔴 | I. Workload ID | Alta | Media | Revisa los service principals que ID Protection marca en riesgo y decide sobre cada uno. | Bajo | Alto |
-| 63. Acceso condicional por riesgo en modo report-only 🔴 | I. Workload ID | Alta | Media | Mide qué apps propias se bloquearían por riesgo alto antes de activar el bloqueo. | Bajo | Alto |
-| 64. Bloqueo de aplicaciones fuera de las IP corporativas 🔴 | I. Workload ID | Media | Media | Impide que una app obtenga tokens fuera de las IP autorizadas, aunque se filtre su secreto. | Medio | Muy alto |
-| 65. Bloqueo automático de aplicaciones comprometidas 🔴 | I. Workload ID | Alta | Media | Bloquea sin intervención humana las apps con riesgo alto y ensaya su recuperación. | Medio | Muy alto |
-| 66. Revisión de acceso de aplicaciones con roles de Entra 🔴 | I. Workload ID | Alta | Media | Revisión en PIM de los roles de Entra de las apps, con retirada automática de lo denegado. | Bajo | Alto |
-| 67. Revisión de acceso de identidades administradas con roles de Azure 🔴 | I. Workload ID | Alta | Media | Revisa los roles de Azure de las identidades administradas, que no cubren otros controles. | Medio | Alto |
-| 68. Registros y riesgo de aplicaciones en Microsoft Sentinel 🔴 | I. Workload ID | Alta | Media | Comprueba y completa el envío a Sentinel de los inicios de sesión y el riesgo de las apps. | Bajo | Medio |
 
-Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. Dentro de cada categoría, las iniciativas están ordenadas de menor a mayor esfuerzo y numeradas de forma correlativa, salvo la categoría I, que sigue el orden de los casos de la propuesta de Microsoft. «Free» significa que basta con la edición gratuita de Entra ID. El círculo verde 🟢 marca las iniciativas prioritarias, que aparecen al principio de la tabla y de cada categoría. La ficha roja 🔴 marca los ocho casos de uso de Microsoft Entra Workload ID que propone Microsoft como prueba de concepto (categoría I, iniciativas 61 a 68). Al final, el apartado Reserva conserva tres iniciativas retiradas del catálogo por si se quieren recuperar.
+Cada iniciativa se desarrolla en su categoría con epígrafes numerados: qué hace y para qué sirve (X.1), cómo se podría agentizar (X.2), los pasos para hacerlo realidad acción por acción y agrupados en fases (X.3) y qué se necesita (X.4), seguidos de la ficha con problema, solución, permisos, licencias, riesgos y valor. Los pasos comunes a todas (Automation Account, identidad administrada, Storage, correo, Log Analytics, Hybrid Worker) están una sola vez en la sección Plataforma base del Marco común. Dentro de cada categoría, las iniciativas están ordenadas de menor a mayor esfuerzo y numeradas de forma correlativa, salvo la categoría I, que sigue el orden de los casos de la propuesta de Microsoft. «Free» significa que basta con la edición gratuita de Entra ID. El círculo verde 🟢 marca las iniciativas prioritarias, que aparecen al principio de la tabla y de cada categoría. La ficha roja 🔴 marca los ocho casos de uso de Microsoft Entra Workload ID que propone Microsoft como prueba de concepto (categoría I, iniciativas 61 a 68); van en primer lugar, tanto en la tabla como en el catálogo, y detrás las prioritarias. Al final, el apartado Reserva conserva tres iniciativas retiradas del catálogo por si se quieren recuperar.
 
 Recomendación: aprobar la iniciativa 1 como piloto de 4 a 6 semanas y usarla para validar la plataforma, los permisos y el circuito de correo antes de abordar las demás. Si hay que escoger solo cuatro, las de mejor relación entre valor y esfuerzo son la 1, la 10, la 13 y la 47. Para una primera selección de diez, añadiríamos la 4, la 24, la 31, la 35, la 58 y la 59, que cubren los riesgos más graves con un esfuerzo contenido.
 
@@ -227,6 +227,7 @@ Las fechas son orientativas y dependen de la disponibilidad del equipo; la secue
 
 ## Catálogo por categorías
 
+- [I. Microsoft Entra Workload ID (propuesta de Microsoft)](I-Workload-ID)
 - [A. Aplicaciones e identidades de carga de trabajo](A-Aplicaciones)
 - [B. Ciclo de vida de los usuarios](B-Ciclo-de-vida)
 - [C. Grupos y colaboración externa](C-Grupos-y-externos)
@@ -235,7 +236,6 @@ Las fechas son orientativas y dependen de la disponibilidad del equipo; la secue
 - [F. Protección y respuesta](F-Proteccion)
 - [G. Gobierno y operaciones](G-Gobierno)
 - [H. AD on-premises e híbrido](H-AD-e-hibrido)
-- [I. Microsoft Entra Workload ID (propuesta de Microsoft)](I-Workload-ID)
 - [Reserva](Reserva)
 
 ## Fuentes
