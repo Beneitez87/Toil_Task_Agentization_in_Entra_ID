@@ -1,0 +1,325 @@
+Como comentamos, te propongo una prueba de Microsoft Entra Workload ID para proteger y gobernar las identidades de aplicaciones (app registrations, service principals y managed identities).
+
+Hemos organizado la prueba en 8 casos de uso con los pasos exactos para configurarlos. Los marcados como Quick win se completan en unos 10–15 minutos, no requieren configuración avanzada y no afectan a producción.
+
+ 
+
+ 
+
+Casos de uso paso a paso
+
+Caso 1 · ⚡ Quick winHigiene de aplicaciones: apps sin uso y credenciales caducadas
+
+Qué consigues
+
+Una lista priorizada de apps que nadie usa (sin tokens en 90 días), credenciales sin uso y secretos o certificados que caducan en los próximos 30 días. Es la forma más rápida de reducir superficie de ataque y evitar caídas por credenciales caducadas.
+
+Pasos de configuración
+
+1
+
+Entra en entra.microsoft.com y ve a Entra ID › Overview › Recommendations.
+
+2
+
+Abre estas cuatro recomendaciones: Remove unused applications, Remove unused credentials from applications, Renew expiring application credentials y Renew expiring service principal credentials.
+
+3
+
+En Impacted resources, pulsa More details y después Update credential. Llegarás directamente a Certificates & secrets de la app.
+
+4
+
+Quick win: elimina las credenciales sin uso y renueva las que caducan, preferiblemente con un certificado en lugar de un secreto.
+
+5
+
+Marca cada recomendación como Completed, Postponed o Dismissed, según lo que hayas decidido.
+
+✔ Cómo compruebas que funciona
+
+El número de Impacted resources baja en la siguiente evaluación. Anota la cifra inicial para comparar al final de la prueba.
+
+Caso 2 ·  Quick winDescubrir qué aplicaciones ya están en riesgo
+
+Qué consigues
+
+Visibilidad inmediata de service principals que Microsoft ya ha marcado en riesgo en tu tenant: credenciales filtradas, actividad anómala, tráfico de API sospechoso o apps maliciosas.
+
+Pasos de configuración
+
+1
+
+Ve a ID Protection › Risky workload identities.
+
+2
+
+Revisa nivel de riesgo, estado y detalle de cada service principal. Puedes exportar la lista a CSV.
+
+3
+
+Ve a ID Protection › Risk detections y abre la pestaña Workload identity detections para ver el tipo de detección (Leaked credentials, Suspicious sign-ins, Anomalous service principal activity, Suspicious API traffic, etc.).
+
+4
+
+Para cada caso, elige Confirm compromised, Dismiss risk o Disable service principal si necesitas contenerlo de inmediato.
+
+5
+
+Si confirmas un compromiso, rota las credenciales: añade una nueva (mejor un certificado), elimina las antiguas y rota los secretos de Key Vault a los que tenga acceso.
+
+✔ Cómo compruebas que funciona
+
+Tendrás un inventario de apps en riesgo con una decisión tomada para cada una (confirmada, descartada o deshabilitada).
+
+La detección Suspicious sign-ins aprende el comportamiento normal de cada app durante 2 a 60 días, así que puede no aparecer en los primeros días de la prueba.
+
+Caso 3 ·  Quick winPolítica de Conditional Access por riesgo en modo Report-only para todas las apps propias
+
+Qué consigues
+
+Saber qué apps propias se habrían bloqueado por riesgo alto sin bloquear nada todavía. Es la base para activar la protección con seguridad.
+
+Pasos de configuración
+
+1
+
+Ve a Entra ID › Conditional Access › Policies y pulsa New policy. Nombre: CA-WID-01 Block high risk SP (report-only).
+
+2
+
+En Users or workload identities, elige What does this policy apply to? = Workload identities. En Include, selecciona All owned service principals.
+
+3
+
+En Target resources, elige All resources.
+
+4
+
+En Conditions › Service principal risk, pon Configure = Yes, marca High y pulsa Done.
+
+5
+
+En Grant, elige Block access, la única opción disponible para workload identities.
+
+6
+
+En Enable policy, elige Report-only y pulsa Create.
+
+✔ Cómo compruebas que funciona
+
+Ve a Entra ID › Monitoring & health › Sign-in logs › Service principal sign-ins, abre un evento y revisa la pestaña Report-only. El resultado Report-only: Failure indica una app que se habría bloqueado.
+
+Caso 4Bloquear una app si se usa fuera de tus IPs corporativas
+
+Qué consigues
+
+Aunque se filtre el secreto de una app, no se podrá usar desde fuera de tus rangos IP autorizados. Es el caso más demostrativo del valor de Workload ID.
+
+Antes de empezar
+
+Necesitas la app de prueba (ver «Preparación») y la lista de IP públicas de salida de tus servidores o pipelines.
+
+Pasos de configuración
+
+1
+
+Ve a Entra ID › Conditional Access › Named locations, pulsa + IP ranges location, ponle de nombre NL-Egress-Corporativo, añade tus rangos IP (CIDR), marca Mark as trusted location y pulsa Create.
+
+2
+
+Ve a Conditional Access › Policies, pulsa New policy y ponle de nombre CA-WID-02 Block SP outside trusted IPs.
+
+3
+
+En Users or workload identities, elige Workload identities, después Select service principals y selecciona sp-poc-wid-test.
+
+4
+
+En Target resources, elige All resources.
+
+5
+
+En Conditions › Locations, pon Configure = Yes. En Include, elige Any location. En Exclude, selecciona NL-Egress-Corporativo.
+
+6
+
+En Grant, elige Block access. En Enable policy, elige On, porque solo afecta a la app de prueba. Pulsa Create.
+
+7
+
+Ejecuta el script de prueba del anexo dos veces: una desde la red corporativa y otra desde fuera (por ejemplo, desde el hotspot del móvil).
+
+✔ Cómo compruebas que funciona
+
+Desde la red corporativa, el script devuelve OK. Desde fuera, devuelve BLOQUEADO con el código AADSTS53003. En el registro de inicios de sesión del service principal verás "Access has been blocked by Conditional Access policies".
+
+Inclúyelo siempre como service principal en la propia política. Si la app solo está en un grupo asignado a la política, no se le aplica. Usa también el Object ID de Enterprise applications, no el de App registrations.
+
+Caso 5Demo: una app comprometida se bloquea automáticamente
+
+Qué consigues
+
+Ver de principio a fin cómo trabajan juntos ID Protection y Conditional Access: cuando una app pasa a riesgo alto, deja de recibir tokens sin que nadie tenga que intervenir.
+
+Antes de empezar
+
+Usa la misma app de prueba y ejecuta el script desde una IP corporativa, para que el bloqueo por ubicación del caso 4 no interfiera.
+
+Pasos de configuración
+
+1
+
+Crea la política CA-WID-03 Block high risk SP (test) igual que en el caso 3, pero en Include selecciona solo sp-poc-wid-test y deja Enable policy en On.
+
+2
+
+Ejecuta el script del anexo. El resultado esperado es OK.
+
+3
+
+Simula el compromiso desde Graph Explorer, con la sesión iniciada como Security Administrator: POST https://graph.microsoft.com/v1.0/identityProtection/riskyServicePrincipals/confirmCompromised con el cuerpo {"servicePrincipalIds":["<OBJECT_ID_SP>"]}. También puedes usar Confirm compromised en Risky workload identities si la app ya aparece en la lista.
+
+4
+
+Espera unos minutos y vuelve a ejecutar el script.
+
+5
+
+Para restaurar el acceso: rota el secreto y descarta el riesgo con Dismiss risk, o con POST .../riskyServicePrincipals/dismiss y el mismo cuerpo.
+
+✔ Cómo compruebas que funciona
+
+La app aparece en Risky workload identities con riesgo High y la detección Admin confirmed service principal compromised. El script devuelve BLOQUEADO.
+
+Caso 6 · ⚡ Quick winAccess Review: ¿siguen necesitando las apps sus roles de Entra?
+
+Qué consigues
+
+Una revisión de las apps (service principals) con roles privilegiados de Entra ID. Si el revisor deniega el acceso, el rol se retira automáticamente.
+
+Pasos de configuración
+
+1
+
+Ve a ID Governance › Privileged Identity Management › Microsoft Entra roles › Access reviews y pulsa New.
+
+2
+
+Nombre: AR-WID-01 SP en roles de Entra. En Frequency, elige One time para la prueba. En producción se recomienda Quarterly.
+
+3
+
+En Users scope, elige Service Principals.
+
+4
+
+En Review role membership, selecciona roles como Application Administrator, Cloud Application Administrator, Privileged Role Administrator y Directory Readers (el de la app de prueba). Se crea una revisión por cada rol.
+
+5
+
+En Assignment type, elige All active and eligible assignments. En Reviewers, elige Selected users e indica el responsable de las apps.
+
+6
+
+En Upon completion settings, activa Auto apply results to resource y, en If reviewers don't respond, elige No change. Pulsa Start.
+
+7
+
+El revisor recibe un correo y, desde My Access, deniega el acceso de sp-poc-wid-test.
+
+✔ Cómo compruebas que funciona
+
+Cuando termina la revisión, el rol de la app denegada desaparece. Lo verás en las asignaciones del rol y en los registros de auditoría de PIM.
+
+Caso 7Access Review: identidades administradas con roles de Azure
+
+Qué consigues
+
+Extiende la gobernanza a las managed identities, que no están cubiertas por Conditional Access ni por ID Protection, y revisa sus roles de Azure (Owner, Contributor…).
+
+Antes de empezar
+
+Crea una managed identity asignada por el usuario, mi-poc-wid, y dale el rol Contributor en un grupo de recursos de prueba desde Access control (IAM) › Add role assignment.
+
+Pasos de configuración
+
+1
+
+Ve a ID Governance › Privileged Identity Management › Azure resources y selecciona la suscripción o el grupo de recursos de prueba.
+
+2
+
+Pulsa Access reviews › New. En Users scope, elige Service Principals.
+
+3
+
+En el rol, elige Contributor. Opcionalmente, añade Owner y User Access Administrator.
+
+4
+
+Elige al propietario de la carga de trabajo como revisor y activa Auto apply results to resource. Pulsa Start.
+
+5
+
+El revisor deniega el acceso de mi-poc-wid.
+
+✔ Cómo compruebas que funciona
+
+La asignación de rol desaparece del Access control (IAM) del grupo de recursos.
+
+Caso 8 · ⚡ Quick winEnviar los registros y el riesgo de las apps a Microsoft Sentinel // Esto sino recuerdo mal ya esta, pero chequeamos
+
+Qué consigues
+
+Correlación y alertas en el SIEM con los inicios de sesión y los riesgos de las workload identities.
+
+Pasos de configuración
+
+1
+
+Ve a Entra ID › Monitoring & health › Diagnostic settings y pulsa + Add diagnostic setting. También puedes usar el conector Microsoft Entra ID de Sentinel.
+
+2
+
+Marca ServicePrincipalSignInLogs, ManagedIdentitySignInLogs, RiskyServicePrincipals y ServicePrincipalRiskEvents.
+
+3
+
+Elige Send to Log Analytics workspace, selecciona el workspace de Sentinel y pulsa Save.
+
+4
+
+Valida los datos con las consultas KQL del anexo. Opcionalmente, crea una regla analítica a partir de la consulta de apps en riesgo.
+
+✔ Cómo compruebas que funciona
+
+Las tablas AADServicePrincipalSignInLogs, AADRiskyServicePrincipals y AADServicePrincipalRiskEvents reciben datos. El compromiso simulado del caso 5 aparece en Sentinel.
+
+ 
+
+KQL · Inventario de inicios de sesión de apps (para definir las IP del caso 4)
+
+KQL · Sentinel / Log Analytics
+
+AADServicePrincipalSignInLogs
+| where TimeGenerated > ago(30d)
+| summarize SignIns = count(), IPs = make_set(IPAddress, 50),
+            Resources = make_set(ResourceDisplayName, 20), LastSeen = max(TimeGenerated)
+          by ServicePrincipalName, ServicePrincipalId, AppId
+| order by SignIns desc
+
+KQL · Impacto de las políticas de Conditional Access (report-only y bloqueos)
+
+KQL · Sentinel / Log Analytics
+
+AADServicePrincipalSignInLogs
+| where TimeGenerated > ago(7d)
+| mv-expand CAP = todynamic(ConditionalAccessPolicies)
+| extend Policy = tostring(CAP.displayName), CAResult = tostring(CAP.result)
+| where Policy startswith "CA-WID"
+| summarize Count = count(), IPs = make_set(IPAddress, 20)
+          by ServicePrincipalName, Policy, CAResult, ResultType
+// reportOnlyFailure = se habría bloqueado · failure = bloqueado (53003)
+
+KQL · Apps en riesgo (base para una regla analítica)
